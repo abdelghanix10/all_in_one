@@ -2,11 +2,12 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 import json
 import logging
+import uuid
 import urllib.request
 import urllib.error
 
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 
 _logger = logging.getLogger(__name__)
 
@@ -14,6 +15,12 @@ _logger = logging.getLogger(__name__)
 class AllInOneDashboard(models.TransientModel):
     _name = 'all_in_one.dashboard'
     _description = 'All In One Unified Controller & AI Engine'
+
+    def _check_aio_user_active(self):
+        if self.env.su or self.env.user.id == 1:
+            return
+        if not self.env.user.sudo().aio_active:
+            raise AccessError(_("All In One is not active for your user. Please enable it in Settings > Users > All In One."))
 
     def _resolve_dates(self, date_preset, start_date_str, end_date_str):
         today = fields.Date.context_today(self)
@@ -94,6 +101,8 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def get_all_in_one_data(self, filters):
+        if not (self.env.su or self.env.user.id == 1 or self.env.user.sudo().aio_active):
+            return {'user_active': False}
         settings = self.env['all_in_one.settings'].get_singleton()
         date_preset = filters.get('datePreset', 'today')
         start_date, end_date = self._resolve_dates(
@@ -531,6 +540,7 @@ class AllInOneDashboard(models.TransientModel):
         } for lg in recent_logs]
 
         return {
+            'user_active': True,
             'filter_info': {
                 'start_date': start_date.strftime('%Y-%m-%d'),
                 'end_date': end_date.strftime('%Y-%m-%d'),
@@ -603,6 +613,7 @@ class AllInOneDashboard(models.TransientModel):
     # =========================================================================
     @api.model
     def save_aio_settings(self, vals):
+        self._check_aio_user_active()
         settings = self.env['all_in_one.settings'].get_singleton()
         settings.sudo().write({
             'pastry_categ_ids': [fields.Command.set(vals.get('pastry_categ_ids', []))],
@@ -622,6 +633,7 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def save_production_batch(self, prod_date_str, items):
+        self._check_aio_user_active()
         prod_date = datetime.strptime(prod_date_str, '%Y-%m-%d').date()
         Entry = self.env['all_in_one.production.entry'].sudo()
 
@@ -655,6 +667,7 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def add_product_to_tracked_card(self, product_id):
+        self._check_aio_user_active()
         prod = self.env['product.product'].sudo().browse(int(product_id))
         if prod.exists():
             prod.product_tmpl_id.aio_tracked_card = True
@@ -662,6 +675,7 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def remove_product_from_tracked_card(self, product_id):
+        self._check_aio_user_active()
         prod = self.env['product.product'].sudo().browse(int(product_id))
         if prod.exists():
             prod.product_tmpl_id.aio_tracked_card = False
@@ -673,12 +687,14 @@ class AllInOneDashboard(models.TransientModel):
         One-click toggle for all products in the Permanent Storable Card:
         Turns `is_storable` ON or OFF without changing product type and without removing them from the card.
         """
+        self._check_aio_user_active()
         prods = self.env['product.product'].sudo().search([('aio_tracked_card', '=', True)])
         prods.mapped('product_tmpl_id').sudo().write({'is_storable': bool(enable_storable)})
         return True
 
     @api.model
     def create_expense_record(self, vals):
+        self._check_aio_user_active()
         self.env['all_in_one.expense'].sudo().create({
             'name': vals.get('name') or 'مصروف',
             'date': vals.get('date') or fields.Date.context_today(self),
@@ -691,6 +707,7 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def delete_record(self, model_name, record_id):
+        self._check_aio_user_active()
         allowed = {'all_in_one.expense', 'all_in_one.loss', 'all_in_one.purchase.entry'}
         if model_name in allowed:
             self.env[model_name].sudo().browse(int(record_id)).unlink()
@@ -698,6 +715,7 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def create_loss_record(self, vals):
+        self._check_aio_user_active()
         product_id = int(vals['product_id']) if vals.get('product_id') else False
         product = self.env['product.product'].sudo().browse(product_id) if product_id else self.env['product.product']
         cat = self._get_primary_pos_categ(product) if product else self.env['pos.category']
@@ -717,6 +735,7 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def create_purchase_record(self, vals):
+        self._check_aio_user_active()
         raw_id = int(vals['raw_product_id'])
         raw_prod = self.env['product.product'].sudo().browse(raw_id)
         final_prod = raw_prod.aio_final_product_id
@@ -741,6 +760,7 @@ class AllInOneDashboard(models.TransientModel):
         Validates & executes the end-of-day stock deduction for a Pastry Price Tier.
         Enforces Rule 1 (never deduct from qty_available <= 0).
         """
+        self._check_aio_user_active()
         rec_date = datetime.strptime(date_str, '%Y-%m-%d').date()
         Reconcile = self.env['all_in_one.pastry.reconcile'].sudo()
         rec = Reconcile.search([('date', '=', rec_date), ('price_tier', '=', float(price_tier))], limit=1)
@@ -789,6 +809,7 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def reject_pastry_tier_reconciliation(self, date_str, price_tier):
+        self._check_aio_user_active()
         rec_date = datetime.strptime(date_str, '%Y-%m-%d').date()
         Reconcile = self.env['all_in_one.pastry.reconcile'].sudo()
         rec = Reconcile.search([('date', '=', rec_date), ('price_tier', '=', float(price_tier))], limit=1)
@@ -806,6 +827,7 @@ class AllInOneDashboard(models.TransientModel):
     # =========================================================================
     @api.model
     def save_automation_workflow(self, vals):
+        self._check_aio_user_active()
         Auto = self.env['all_in_one.automation'].sudo()
         wf_vals = {
             'name': vals.get('name') or 'New Workflow',
@@ -827,16 +849,19 @@ class AllInOneDashboard(models.TransientModel):
 
     @api.model
     def delete_automation_workflow(self, wf_id):
+        self._check_aio_user_active()
         self.env['all_in_one.automation'].sudo().browse(int(wf_id)).unlink()
         return True
 
     @api.model
     def toggle_automation_active(self, wf_id, is_active):
+        self._check_aio_user_active()
         self.env['all_in_one.automation'].sudo().browse(int(wf_id)).write({'active': bool(is_active)})
         return True
 
     @api.model
     def run_automation_now(self, wf_id):
+        self._check_aio_user_active()
         wf = self.env['all_in_one.automation'].sudo().browse(int(wf_id))
         if not wf.exists():
             raise UserError(_("Workflow not found."))
@@ -847,6 +872,7 @@ class AllInOneDashboard(models.TransientModel):
     # =========================================================================
     @api.model
     def ask_ai_assistant(self, user_prompt, stats_context, lang='en'):
+        self._check_aio_user_active()
         settings = self.env['all_in_one.settings'].get_singleton()
         provider = settings.ai_provider or 'gemini'
 
@@ -923,3 +949,363 @@ class AllInOneDashboard(models.TransientModel):
                     return result['choices'][0]['message']['content']
             except Exception as e:
                 return f"OpenRouter API Error: {e}"
+
+    @api.model
+    def load_demo_data(self):
+        self._check_aio_user_active()
+
+        today = fields.Date.context_today(self)
+        yesterday = today - timedelta(days=1)
+
+        # 1. POS Categories
+        PosCateg = self.env['pos.category'].sudo()
+        def get_cat(name):
+            cat = PosCateg.search([('name', '=', name)], limit=1)
+            return cat or PosCateg.create({'name': name})
+
+        cat_bakery = get_cat('Bakery & Pain')
+        cat_pastry = get_cat('Pastry')
+        cat_coffee = get_cat('Coffee & Drinks')
+
+        # 2. Products (Storable Bakery/Pastry, Generic Price Buttons, Coffee, Raw Materials)
+        Tmpl = self.env['product.template'].sudo()
+        def get_prod(code, vals):
+            tmpl = Tmpl.search([('default_code', '=', code)], limit=1)
+            if not tmpl:
+                tmpl = Tmpl.create({**vals, 'default_code': code})
+            return tmpl.product_variant_id
+
+        p_pain_complet = get_prod('AIO-DEMO-PC', {
+            'name': 'Pain Complet',
+            'type': 'consu',
+            'is_storable': True,
+            'available_in_pos': True,
+            'list_price': 1.0,
+            'standard_price': 0.4,
+            'aio_deduction_priority': 1,
+            'aio_tracked_card': True,
+            'pos_categ_ids': [fields.Command.set([cat_bakery.id])],
+        })
+        p_pain_lait = get_prod('AIO-DEMO-PL', {
+            'name': 'Pain au Lait',
+            'type': 'consu',
+            'is_storable': True,
+            'available_in_pos': True,
+            'list_price': 1.0,
+            'standard_price': 0.45,
+            'aio_deduction_priority': 2,
+            'aio_tracked_card': True,
+            'pos_categ_ids': [fields.Command.set([cat_bakery.id])],
+        })
+        p_baguette = get_prod('AIO-DEMO-BG', {
+            'name': 'Baguette Tradition',
+            'type': 'consu',
+            'is_storable': True,
+            'available_in_pos': True,
+            'list_price': 2.0,
+            'standard_price': 0.8,
+            'aio_deduction_priority': 1,
+            'aio_tracked_card': True,
+            'pos_categ_ids': [fields.Command.set([cat_bakery.id])],
+        })
+        p_croissant = get_prod('AIO-DEMO-CR', {
+            'name': 'Croissant Beurre',
+            'type': 'consu',
+            'is_storable': True,
+            'available_in_pos': True,
+            'list_price': 2.0,
+            'standard_price': 0.9,
+            'aio_deduction_priority': 2,
+            'aio_tracked_card': True,
+            'pos_categ_ids': [fields.Command.set([cat_pastry.id])],
+        })
+        p_pain_choc = get_prod('AIO-DEMO-CH', {
+            'name': 'Pain au Chocolat',
+            'type': 'consu',
+            'is_storable': True,
+            'available_in_pos': True,
+            'list_price': 3.0,
+            'standard_price': 1.2,
+            'aio_deduction_priority': 1,
+            'aio_tracked_card': True,
+            'pos_categ_ids': [fields.Command.set([cat_pastry.id])],
+        })
+        p_mille = get_prod('AIO-DEMO-MF', {
+            'name': 'Mille-Feuille',
+            'type': 'consu',
+            'is_storable': True,
+            'available_in_pos': True,
+            'list_price': 6.0,
+            'standard_price': 2.5,
+            'aio_deduction_priority': 1,
+            'aio_tracked_card': False,
+            'pos_categ_ids': [fields.Command.set([cat_pastry.id])],
+        })
+
+        # Generic Price Buttons for POS
+        p_btn_1 = get_prod('AIO-DEMO-B1', {
+            'name': 'Button 1 DH',
+            'type': 'consu',
+            'is_storable': False,
+            'available_in_pos': True,
+            'list_price': 1.0,
+            'aio_is_generic_price_btn': True,
+            'pos_categ_ids': [fields.Command.set([cat_bakery.id])],
+        })
+        p_btn_2 = get_prod('AIO-DEMO-B2', {
+            'name': 'Button 2 DH',
+            'type': 'consu',
+            'is_storable': False,
+            'available_in_pos': True,
+            'list_price': 2.0,
+            'aio_is_generic_price_btn': True,
+            'pos_categ_ids': [fields.Command.set([cat_bakery.id])],
+        })
+
+        # Coffee Products
+        p_espresso = get_prod('AIO-DEMO-ESP', {
+            'name': 'Espresso',
+            'type': 'consu',
+            'is_storable': False,
+            'available_in_pos': True,
+            'list_price': 10.0,
+            'standard_price': 2.0,
+            'pos_categ_ids': [fields.Command.set([cat_coffee.id])],
+        })
+        p_creme = get_prod('AIO-DEMO-CRM', {
+            'name': 'Café Crème',
+            'type': 'consu',
+            'is_storable': False,
+            'available_in_pos': True,
+            'list_price': 14.0,
+            'standard_price': 3.0,
+            'pos_categ_ids': [fields.Command.set([cat_coffee.id])],
+        })
+        p_capp = get_prod('AIO-DEMO-CAP', {
+            'name': 'Cappuccino',
+            'type': 'consu',
+            'is_storable': False,
+            'available_in_pos': True,
+            'list_price': 18.0,
+            'standard_price': 4.0,
+            'pos_categ_ids': [fields.Command.set([cat_coffee.id])],
+        })
+
+        # Raw Materials
+        raw_flour = get_prod('AIO-DEMO-RM1', {
+            'name': 'Farine T55 (25kg)',
+            'type': 'consu',
+            'is_storable': False,
+            'sale_ok': False,
+            'purchase_ok': True,
+            'standard_price': 120.0,
+            'aio_final_product_id': p_baguette.id,
+        })
+        raw_butter = get_prod('AIO-DEMO-RM2', {
+            'name': 'Beurre Tourage (1kg)',
+            'type': 'consu',
+            'is_storable': False,
+            'sale_ok': False,
+            'purchase_ok': True,
+            'standard_price': 85.0,
+            'aio_final_product_id': p_croissant.id,
+        })
+        raw_coffee = get_prod('AIO-DEMO-RM3', {
+            'name': 'Grains Café Arabica (1kg)',
+            'type': 'consu',
+            'is_storable': False,
+            'sale_ok': False,
+            'purchase_ok': True,
+            'standard_price': 190.0,
+            'aio_final_product_id': p_espresso.id,
+        })
+
+        # 3. Map Categories in All In One Settings
+        settings = self.env['all_in_one.settings'].get_singleton()
+        settings.sudo().write({
+            'pastry_categ_ids': [fields.Command.link(cat_bakery.id), fields.Command.link(cat_pastry.id)],
+            'coffee_categ_ids': [fields.Command.link(cat_coffee.id)],
+            'production_categ_ids': [fields.Command.link(cat_bakery.id), fields.Command.link(cat_pastry.id)],
+        })
+
+        # 4. Production Entries & Initial Stock
+        Entry = self.env['all_in_one.production.entry'].sudo()
+        prod_plan = [
+            (p_pain_complet, 100.0),
+            (p_pain_lait, 60.0),
+            (p_baguette, 80.0),
+            (p_croissant, 50.0),
+            (p_pain_choc, 40.0),
+            (p_mille, 20.0),
+        ]
+        for prod, qty in prod_plan:
+            cat = self._get_primary_pos_categ(prod)
+            for d, q in [(today, qty), (yesterday, round(qty * 0.85))]:
+                if not Entry.search([('date', '=', d), ('product_id', '=', prod.id)], limit=1):
+                    Entry.create({
+                        'date': d,
+                        'product_id': prod.id,
+                        'pos_categ_id': cat.id if cat else False,
+                        'quantity': q,
+                        'unit_price': prod.lst_price,
+                    })
+            if prod.is_storable and prod.qty_available < qty:
+                self._create_stock_adjustment_move(prod, qty - prod.qty_available, "AIO Demo Initial Stock")
+
+        # 5. POS Orders (Today & Yesterday)
+        PosConfig = self.env['pos.config'].sudo()
+        pos_config = PosConfig.search([('company_id', '=', self.env.company.id)], limit=1)
+        if not pos_config:
+            pos_config = PosConfig.create({'name': 'Demo Bakery & Coffee POS'})
+
+        PosSession = self.env['pos.session'].sudo()
+        pos_session = PosSession.search([('config_id', '=', pos_config.id)], limit=1)
+        if not pos_session:
+            pos_session = PosSession.create({'user_id': self.env.uid, 'config_id': pos_config.id})
+
+        PosOrder = self.env['pos.order'].sudo()
+        now_utc = fields.Datetime.now()
+        demo_orders = [
+            (f'AIO-DEMO-{today}-1', now_utc, [
+                (p_btn_1, 115),
+                (p_btn_2, 95),
+                (p_pain_choc, 32),
+                (p_mille, 14),
+                (p_espresso, 38),
+                (p_creme, 26),
+                (p_capp, 18),
+            ]),
+            (f'AIO-DEMO-{yesterday}-1', now_utc - timedelta(days=1), [
+                (p_btn_1, 95),
+                (p_btn_2, 80),
+                (p_pain_choc, 28),
+                (p_mille, 11),
+                (p_espresso, 30),
+                (p_creme, 22),
+                (p_capp, 15),
+            ]),
+        ]
+        for ref, dt_ord, lines in demo_orders:
+            if PosOrder.search([('pos_reference', '=', ref)], limit=1):
+                continue
+            PosOrderLine = self.env['pos.order.line']
+            line_cmds = []
+            total = 0.0
+            for prod, qty in lines:
+                sub = round(prod.lst_price * qty, 2)
+                total += sub
+                line_vals = {
+                    'product_id': prod.id,
+                    'full_product_name': prod.display_name,
+                    'qty': qty,
+                    'price_unit': prod.lst_price,
+                    'price_subtotal': sub,
+                    'price_subtotal_incl': sub,
+                }
+                if 'uuid' in PosOrderLine._fields:
+                    line_vals['uuid'] = str(uuid.uuid4())
+                line_cmds.append(fields.Command.create(line_vals))
+            order_vals = {
+                'company_id': self.env.company.id,
+                'session_id': pos_session.id,
+                'pos_reference': ref,
+                'date_order': dt_ord,
+                'amount_tax': 0.0,
+                'amount_total': total,
+                'amount_paid': total,
+                'amount_return': 0.0,
+                'state': 'paid',
+                'lines': line_cmds,
+            }
+            if 'uuid' in PosOrder._fields:
+                order_vals['uuid'] = str(uuid.uuid4())
+            if pos_config.pricelist_id:
+                order_vals['pricelist_id'] = pos_config.pricelist_id.id
+            PosOrder.create(order_vals)
+
+        # 6. Expenses
+        Expense = self.env['all_in_one.expense'].sudo()
+        demo_expenses = [
+            ('Electricity & Gas (Demo)', 'electricity', 'shared', 'monthly', 3600.0),
+            ('Staff Salaries (Demo)', 'salaries', 'shared', 'monthly', 15000.0),
+            ('Internet Fiber (Demo)', 'internet', 'coffee', 'monthly', 300.0),
+            ('Packaging Supplies (Demo)', 'other', 'pastry', 'daily', 45.0),
+        ]
+        for name, e_type, dept, per, amt in demo_expenses:
+            if not Expense.search([('name', '=', name)], limit=1):
+                Expense.create({
+                    'name': name,
+                    'date': today,
+                    'expense_type': e_type,
+                    'department': dept,
+                    'periodicity': per,
+                    'amount': amt,
+                })
+
+        # 7. Losses
+        Loss = self.env['all_in_one.loss'].sudo()
+        if not Loss.search([('date', '=', today), ('note', '=', '[DEMO] Staff breakfast')], limit=1):
+            Loss.create({
+                'date': today,
+                'loss_type': 'staff_meals',
+                'department': 'pastry',
+                'product_id': p_croissant.id,
+                'pos_categ_id': cat_pastry.id,
+                'note': '[DEMO] Staff breakfast',
+                'quantity': 5.0,
+                'unit_value': p_croissant.lst_price,
+            })
+        if not Loss.search([('date', '=', today), ('note', '=', '[DEMO] Broken cup / spill')], limit=1):
+            Loss.create({
+                'date': today,
+                'loss_type': 'damaged',
+                'department': 'coffee',
+                'product_id': p_capp.id,
+                'pos_categ_id': cat_coffee.id,
+                'note': '[DEMO] Broken cup / spill',
+                'quantity': 2.0,
+                'unit_value': p_capp.lst_price,
+            })
+
+        # 8. Raw Material Purchases
+        Purchase = self.env['all_in_one.purchase.entry'].sudo()
+        demo_purchases = [
+            (raw_flour, p_baguette, cat_bakery, 'pastry', 2.0, 120.0),
+            (raw_butter, p_croissant, cat_pastry, 'pastry', 2.0, 85.0),
+            (raw_coffee, p_espresso, cat_coffee, 'coffee', 1.0, 190.0),
+        ]
+        for raw_p, fin_p, cat, dept, qty, ucost in demo_purchases:
+            if not Purchase.search([('date', '=', today), ('raw_product_id', '=', raw_p.id)], limit=1):
+                Purchase.create({
+                    'date': today,
+                    'raw_product_id': raw_p.id,
+                    'final_product_id': fin_p.id,
+                    'pos_categ_id': cat.id,
+                    'department': dept,
+                    'entry_type': 'purchased',
+                    'quantity': qty,
+                    'unit_cost': ucost,
+                })
+
+        # 9. Sample Automation Workflows
+        Auto = self.env['all_in_one.automation'].sudo()
+        demo_wfs = [
+            ('EOD: Reconcile Pastry + KPI Snapshot (Demo)', 'daily', '23:00', [
+                {'id': 'demo_1', 'type': 'auto_approve_reconcile', 'config': {'date_preset': 'today'}},
+                {'id': 'demo_2', 'type': 'kpi_snapshot', 'config': {'date_preset': 'today'}},
+            ]),
+            ('EOD: Expired Tracked Stock → Loss (Demo)', 'manual', '23:30', [
+                {'id': 'demo_3', 'type': 'record_expired_loss', 'config': {'scope': 'tracked_card', 'department': 'pastry', 'pos_categ_id': ''}},
+            ]),
+        ]
+        for wf_name, trig, sched, steps in demo_wfs:
+            if not Auto.search([('name', '=', wf_name)], limit=1):
+                Auto.create({
+                    'name': wf_name,
+                    'active': True,
+                    'trigger_type': trig,
+                    'schedule_time': sched,
+                    'steps_json': json.dumps(steps),
+                })
+
+        return True

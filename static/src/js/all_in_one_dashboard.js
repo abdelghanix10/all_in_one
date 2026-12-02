@@ -203,6 +203,13 @@ const TRANSLATIONS = {
         notif_reconciled: "Approved & stock deducted",
         notif_stock_on: "Stock tracking enabled for all card products",
         notif_stock_off: "Stock tracking paused for all card products",
+        // Inactive state
+        inactive_title: "All In One is Inactive",
+        inactive_desc: "All In One is not active for your user. Please enable it in Settings → Users → All In One.",
+        // Demo data
+        load_demo_data: "Load Demo Data",
+        loading_demo: "Loading Demo...",
+        notif_demo_loaded: "Demo data loaded successfully",
     },
     ar: {
         app_title: "All In One",
@@ -402,6 +409,13 @@ const TRANSLATIONS = {
         notif_reconciled: "تمت الموافقة وخصم المخزون",
         notif_stock_on: "تم تفعيل تتبع المخزون لجميع منتجات البطاقة",
         notif_stock_off: "تم إيقاف تتبع المخزون لجميع منتجات البطاقة",
+        // Inactive state
+        inactive_title: "موديول All In One غير مفعل",
+        inactive_desc: "موديول All In One غير مفعل لحسابك. يرجى تفعيله من الإعدادات ← المستخدمون ← All In One.",
+        // Demo data
+        load_demo_data: "تحميل بيانات تجريبية",
+        loading_demo: "جاري التحميل...",
+        notif_demo_loaded: "تم تحميل البيانات التجريبية بنجاح",
     },
 };
 
@@ -428,6 +442,7 @@ export class AllInOneDashboard extends Component {
             lang: savedLang === "ar" ? "ar" : "en",
             activeTab: "analytics",
             loading: true,
+            demoLoading: false,
             filters: {
                 datePreset: "today",
                 startDate: today,
@@ -437,6 +452,7 @@ export class AllInOneDashboard extends Component {
                 posCategId: "",
             },
             data: {
+                user_active: true,
                 filter_info: { start_date: today, end_date: today, prod_date: today, num_days: 1 },
                 pos_configs: [],
                 pos_categories: [],
@@ -524,7 +540,10 @@ export class AllInOneDashboard extends Component {
             const res = await this.orm.call("all_in_one.dashboard", "get_all_in_one_data", [
                 this.state.filters,
             ]);
-            this.state.data = res;
+            this.state.data = { ...this.state.data, ...res };
+            if (!res.user_active) {
+                return;
+            }
             this.state.filters.startDate = res.filter_info.start_date;
             this.state.filters.endDate = res.filter_info.end_date;
 
@@ -545,6 +564,17 @@ export class AllInOneDashboard extends Component {
             console.error("All In One load error:", e);
         } finally {
             this.state.loading = false;
+        }
+    }
+
+    async loadDemoData() {
+        this.state.demoLoading = true;
+        try {
+            await this.orm.call("all_in_one.dashboard", "load_demo_data", []);
+            this.notification.add(this.t("notif_demo_loaded"), { type: "success" });
+            await this.loadData();
+        } finally {
+            this.state.demoLoading = false;
         }
     }
 

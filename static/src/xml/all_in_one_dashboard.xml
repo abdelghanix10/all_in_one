@@ -104,6 +104,13 @@
                         <div class="spinner-border text-primary"/>
                     </div>
                 </t>
+                <t t-elif="!this.state.data.user_active">
+                    <div class="aio-card p-5 text-center mx-auto my-4" style="max-width: 520px;">
+                        <i class="oi fs-1 text-warning mb-3 d-block" data-icon="lock"/>
+                        <h5 class="fw-semibold mb-2" t-out="this.t('inactive_title')"/>
+                        <p class="text-muted small mb-0" t-out="this.t('inactive_desc')"/>
+                    </div>
+                </t>
                 <t t-else="">
 
                     <!-- ================= 1. ANALYTICS ================= -->
@@ -1119,7 +1126,15 @@
                     <div t-if="this.state.activeTab === 'settings'" class="aio-card p-3">
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h6 class="fw-semibold m-0" t-out="this.t('settings_title')"/>
-                            <button type="button" class="btn btn-primary btn-sm" t-on-click="() => this.saveSettings()" t-out="this.t('save_settings')"/>
+                            <div class="d-flex align-items-center gap-2">
+                                <button type="button" class="btn btn-outline-secondary btn-sm"
+                                        t-att-disabled="this.state.demoLoading"
+                                        t-on-click="() => this.loadDemoData()">
+                                    <i class="oi me-1" data-icon="science"/>
+                                    <t t-out="this.state.demoLoading ? this.t('loading_demo') : this.t('load_demo_data')"/>
+                                </button>
+                                <button type="button" class="btn btn-primary btn-sm" t-on-click="() => this.saveSettings()" t-out="this.t('save_settings')"/>
+                            </div>
                         </div>
 
                         <div class="row g-3">

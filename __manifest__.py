@@ -25,6 +25,7 @@ All In One Management Suite (Odoo 20)
         'security/ir.access.csv',
         'data/aio_cron.xml',
         'views/aio_menus.xml',
+        'views/res_users_views.xml',
     ],
     'assets': {
         'web.assets_backend': [

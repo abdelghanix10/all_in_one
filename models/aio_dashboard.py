@@ -739,7 +739,7 @@ class AllInOneDashboard(models.TransientModel):
             first_month_date = self._shift_months(last_month_date, -(months_count - 1))
             monthly_end_date = today
 
-        # --- Section C: Weekday Comparison Range (Preset or Custom) ---
+        # --- Section C: Weekday Comparison Range (Preset or Custom) + Optional Close Time ---
         weekday_period = params.get('weekdayPeriod') or 'last_month'
         if weekday_period == 'custom':
             wd_start = self._parse_date_safe(params.get('wdDateFrom'), today - timedelta(days=29))
@@ -754,6 +754,12 @@ class AllInOneDashboard(models.TransientModel):
             wd_start, wd_end = date(today.year, 1, 1), today
         else:
             wd_start, wd_end = today - timedelta(days=29), today
+
+        wd_close_time_from = (params.get('wdCloseTimeFrom') or '').strip()
+        wd_close_time_to = (params.get('wdCloseTimeTo') or '').strip()
+        wd_close_start_min = self._parse_time_minutes(wd_close_time_from)
+        wd_close_end_min = self._parse_time_minutes(wd_close_time_to)
+        wd_filter_by_time = (wd_close_start_min is not None) or (wd_close_end_min is not None)
 
         # --- Section D: Closed POS Sessions Range (Preset or Custom) + Weekday + Closing Time ---
         raw_wd = params.get('selectedWeekday')
@@ -1105,7 +1111,7 @@ class AllInOneDashboard(models.TransientModel):
         latest_mom_pct = monthly_rows[-1]['mom_pct'] if len(monthly_rows) >= 2 else 0.0
 
         # ---------------------------------------------------------------------
-        # SECTION C: Weekday Comparison (Mon=0 .. Sun=6)
+        # SECTION C: Weekday Comparison (Mon=0 .. Sun=6) + Optional Close Time Filter
         # ---------------------------------------------------------------------
         wd_buckets = {
             w: {
@@ -1114,50 +1120,87 @@ class AllInOneDashboard(models.TransientModel):
             }
             for w in range(7)
         }
-        d_cur = wd_start
-        while d_cur <= wd_end:
-            b = wd_buckets[d_cur.weekday()]
-            b['days_count'] += 1
-            ds = daily_stats.get(d_cur)
-            if ds:
-                b['total_sales'] += ds['sales']
-                b['pastry_sales'] += ds['pastry']
-                b['coffee_sales'] += ds['coffee']
-                b['orders'] += ds['orders']
-            b['losses'] += daily_loss.get(d_cur, 0.0)
-            b['purchases'] += daily_purch.get(d_cur, 0.0)
-            b['production'] += daily_prod.get(d_cur, 0.0)
-            d_cur += timedelta(days=1)
 
-        total_wd_days = max(1, (wd_end - wd_start).days + 1)
-        overall_wd_avg = sum(b['total_sales'] for b in wd_buckets.values()) / total_wd_days
+        if wd_filter_by_time:
+            # Fast SQL fetch of closed sessions in [wd_start, wd_end] and filter by stop_at local time
+            wd_dt_start_utc, wd_dt_end_utc = self._get_utc_bounds(wd_start, wd_end)
+            wd_sess_where = ["ps.state = 'closed'", "ps.stop_at >= %s", "ps.stop_at <= %s"]
+            wd_sess_params = [wd_dt_start_utc, wd_dt_end_utc]
+            if pos_config_id:
+                wd_sess_where.append("ps.config_id = %s")
+                wd_sess_params.append(pos_config_id)
+            cr.execute(
+                f"SELECT ps.id, ps.stop_at FROM pos_session ps WHERE {' AND '.join(wd_sess_where)}",
+                wd_sess_params,
+            )
+            matched_wd_sessions = 0
+            for s_id, stop_at in cr.fetchall():
+                stop_local = self._utc_to_local_dt(stop_at, user_tz)
+                if not stop_local or not self._time_in_window(stop_local, wd_close_start_min, wd_close_end_min):
+                    continue
+                matched_wd_sessions += 1
+                b = wd_buckets[stop_local.weekday()]
+                b['days_count'] += 1
+                sm = session_sales_map.get(s_id)
+                if sm:
+                    b['total_sales'] += sm['sales']
+                    b['pastry_sales'] += sm['pastry']
+                    b['coffee_sales'] += sm['coffee']
+                    b['orders'] += sm['orders']
+            overall_wd_avg = (
+                sum(b['total_sales'] for b in wd_buckets.values()) / matched_wd_sessions
+                if matched_wd_sessions > 0
+                else 0.0
+            )
+        else:
+            d_cur = wd_start
+            while d_cur <= wd_end:
+                b = wd_buckets[d_cur.weekday()]
+                b['days_count'] += 1
+                ds = daily_stats.get(d_cur)
+                if ds:
+                    b['total_sales'] += ds['sales']
+                    b['pastry_sales'] += ds['pastry']
+                    b['coffee_sales'] += ds['coffee']
+                    b['orders'] += ds['orders']
+                b['losses'] += daily_loss.get(d_cur, 0.0)
+                b['purchases'] += daily_purch.get(d_cur, 0.0)
+                b['production'] += daily_prod.get(d_cur, 0.0)
+                d_cur += timedelta(days=1)
+
+            total_wd_days = max(1, (wd_end - wd_start).days + 1)
+            overall_wd_avg = sum(b['total_sales'] for b in wd_buckets.values()) / total_wd_days
 
         weekday_rows = []
         for w in range(7):
             b = wd_buckets[w]
             cnt = max(1, b['days_count'])
-            est_exp = daily_expense_rate * b['days_count']
-            net_p = b['total_sales'] - est_exp - b['losses'] - b['purchases']
-            avg_sales = b['total_sales'] / cnt
+            if wd_filter_by_time:
+                est_exp = 0.0
+                net_p = b['total_sales']
+            else:
+                est_exp = daily_expense_rate * b['days_count']
+                net_p = b['total_sales'] - est_exp - b['losses'] - b['purchases']
+            avg_sales = b['total_sales'] / cnt if b['days_count'] else 0.0
             idx_vs_avg = ((avg_sales - overall_wd_avg) / overall_wd_avg) * 100.0 if overall_wd_avg > 0 else 0.0
             weekday_rows.append({
                 'weekday': w,
                 'days_count': b['days_count'],
                 'total_sales': round(b['total_sales'], 2),
                 'avg_sales': round(avg_sales, 2),
-                'pastry_avg': round(b['pastry_sales'] / cnt, 2),
-                'coffee_avg': round(b['coffee_sales'] / cnt, 2),
+                'pastry_avg': round(b['pastry_sales'] / cnt, 2) if b['days_count'] else 0.0,
+                'coffee_avg': round(b['coffee_sales'] / cnt, 2) if b['days_count'] else 0.0,
                 'pastry_total': round(b['pastry_sales'], 2),
                 'coffee_total': round(b['coffee_sales'], 2),
                 'orders': b['orders'],
-                'avg_orders': round(b['orders'] / cnt, 1),
+                'avg_orders': round(b['orders'] / cnt, 1) if b['days_count'] else 0.0,
                 'aov': round((b['total_sales'] / b['orders']) if b['orders'] else 0.0, 2),
                 'production': round(b['production'], 2),
                 'losses': round(b['losses'], 2),
                 'purchases': round(b['purchases'], 2),
                 'expenses': round(est_exp, 2),
                 'net_profit': round(net_p, 2),
-                'avg_net_profit': round(net_p / cnt, 2),
+                'avg_net_profit': round(net_p / cnt, 2) if b['days_count'] else 0.0,
                 'vs_avg_pct': round(idx_vs_avg, 1),
             })
 
@@ -1350,6 +1393,9 @@ class AllInOneDashboard(models.TransientModel):
                 'weekday_period': weekday_period,
                 'wd_start': wd_start.strftime('%Y-%m-%d'),
                 'wd_end': wd_end.strftime('%Y-%m-%d'),
+                'wd_close_time_from': wd_close_time_from,
+                'wd_close_time_to': wd_close_time_to,
+                'wd_filtered_by_time': wd_filter_by_time,
                 'selected_weekday': selected_weekday,
                 'session_period': session_period,
                 'sess_start': sess_start.strftime('%Y-%m-%d'),

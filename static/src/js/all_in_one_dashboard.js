@@ -259,6 +259,7 @@ const TRANSLATIONS = {
         an_wd_last_6m: "Last 6 Months",
         an_wd_this_year: "This Year",
         an_wd_occurrences: "Days",
+        an_wd_sessions: "Sessions",
         an_wd_avg_sales: "Avg Sales / Day",
         an_wd_total_sales: "Total Sales",
         an_wd_avg_orders: "Avg Orders",
@@ -558,6 +559,7 @@ const TRANSLATIONS = {
         an_wd_last_6m: "آخر 6 شهور",
         an_wd_this_year: "هذه السنة",
         an_wd_occurrences: "الأيام",
+        an_wd_sessions: "الجلسات",
         an_wd_avg_sales: "متوسط المبيعات",
         an_wd_total_sales: "إجمالي المبيعات",
         an_wd_avg_orders: "متوسط الطلبات",
@@ -706,6 +708,8 @@ export class AllInOneDashboard extends Component {
                 weekdayPeriod: "last_month",
                 wdDateFrom: today,
                 wdDateTo: today,
+                wdCloseTimeFrom: "",
+                wdCloseTimeTo: "",
                 selectedWeekday: 0,
                 sessionPeriod: "month",
                 sessDateFrom: today,
@@ -1241,6 +1245,8 @@ export class AllInOneDashboard extends Component {
                 weekdayPeriod: p.weekdayPeriod,
                 wdDateFrom: p.wdDateFrom,
                 wdDateTo: p.wdDateTo,
+                wdCloseTimeFrom: p.wdCloseTimeFrom || "",
+                wdCloseTimeTo: p.wdCloseTimeTo || "",
                 selectedWeekday: p.selectedWeekday === "" || p.selectedWeekday === null ? 0 : parseInt(p.selectedWeekday, 10),
                 sessionPeriod: p.sessionPeriod,
                 sessDateFrom: p.sessDateFrom,
@@ -1302,6 +1308,12 @@ export class AllInOneDashboard extends Component {
         if (period !== "custom") {
             await this.loadAnalysisData();
         }
+    }
+
+    async setAnalysisWdCloseTimePreset(from, to) {
+        this.state.analysisParams.wdCloseTimeFrom = from;
+        this.state.analysisParams.wdCloseTimeTo = to;
+        await this.loadAnalysisData();
     }
 
     async setAnalysisCloseTimePreset(from, to) {

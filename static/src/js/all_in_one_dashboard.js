@@ -288,6 +288,14 @@ const TRANSLATIONS = {
         an_hourly_title: "Hourly Sales Distribution",
         an_hourly_sub: "Revenue by hour of the day for the selected weekday & session period.",
         an_click_hint: "Click to view sessions",
+        an_custom: "Custom",
+        an_all_days: "All Days",
+        an_close_time: "Close Time",
+        an_shift_all: "All Hours",
+        an_shift_morning: "Morning (13:00–15:00)",
+        an_shift_evening: "Evening (20:00–23:59)",
+        an_clear_time: "Clear",
+        an_no_sessions: "No closed sessions found for this weekday, date range, and closing time.",
         wd_0: "Monday",
         wd_1: "Tuesday",
         wd_2: "Wednesday",
@@ -579,6 +587,13 @@ const TRANSLATIONS = {
         an_hourly_title: "توزيع المبيعات حسب الساعة",
         an_hourly_sub: "المبيعات في كل ساعة خلال اليوم الأسبوعي والفترة المختارة.",
         an_click_hint: "اضغط لعرض الجلسات",
+        an_custom: "مخصص",
+        an_all_days: "كل الأيام",
+        an_close_time: "وقت الإغلاق",
+        an_shift_all: "كل الساعات",
+        an_shift_morning: "الصباح (13:00–15:00)",
+        an_shift_evening: "المساء (20:00–23:59)",
+        an_clear_time: "مسح",
         wd_0: "الإثنين",
         wd_1: "الثلاثاء",
         wd_2: "الأربعاء",
@@ -678,13 +693,25 @@ export class AllInOneDashboard extends Component {
             // Analysis Tab State
             analysisLoading: false,
             analysisParams: {
+                dailyMode: "preset",
                 dailyRangeDays: 14,
+                dailyDateFrom: today,
+                dailyDateTo: today,
                 dayFrom: 10,
                 dayTo: 20,
+                monthlyMode: "preset",
                 monthsCount: 12,
+                monthlyFrom: today.slice(0, 7),
+                monthlyTo: today.slice(0, 7),
                 weekdayPeriod: "last_month",
+                wdDateFrom: today,
+                wdDateTo: today,
                 selectedWeekday: 0,
                 sessionPeriod: "month",
+                sessDateFrom: today,
+                sessDateTo: today,
+                closeTimeFrom: "",
+                closeTimeTo: "",
                 monthlyMetric: "sales",
             },
             analysisData: null,
@@ -1157,11 +1184,15 @@ export class AllInOneDashboard extends Component {
     // ANALYSIS TAB (Day Diffs, Monthly Period, Weekdays, Closed Sessions)
     // =========================================================================
     weekdayName(wd) {
+        if (parseInt(wd, 10) < 0) return this.t("an_all_days");
         return this.t(`wd_${wd}`);
     }
 
     weekdayOptions() {
-        return [0, 1, 2, 3, 4, 5, 6].map((i) => ({ id: i, name: this.t(`wd_${i}`) }));
+        return [
+            { id: -1, name: this.t("an_all_days") },
+            ...[0, 1, 2, 3, 4, 5, 6].map((i) => ({ id: i, name: this.t(`wd_${i}`) })),
+        ];
     }
 
     monthLabel(monthKey) {
@@ -1197,21 +1228,43 @@ export class AllInOneDashboard extends Component {
             const res = await this.orm.call("all_in_one.dashboard", "get_analysis_data", [{
                 posConfigId: this.state.filters.posConfigId,
                 posCategId: this.state.filters.posCategId,
+                dailyMode: p.dailyMode,
                 dailyRangeDays: parseInt(p.dailyRangeDays, 10) || 14,
+                dailyDateFrom: p.dailyDateFrom,
+                dailyDateTo: p.dailyDateTo,
                 dayFrom: Math.max(1, Math.min(31, parseInt(p.dayFrom, 10) || 1)),
                 dayTo: Math.max(1, Math.min(31, parseInt(p.dayTo, 10) || 31)),
+                monthlyMode: p.monthlyMode,
                 monthsCount: parseInt(p.monthsCount, 10) || 12,
+                monthlyFrom: p.monthlyFrom,
+                monthlyTo: p.monthlyTo,
                 weekdayPeriod: p.weekdayPeriod,
-                selectedWeekday: parseInt(p.selectedWeekday, 10) || 0,
+                wdDateFrom: p.wdDateFrom,
+                wdDateTo: p.wdDateTo,
+                selectedWeekday: p.selectedWeekday === "" || p.selectedWeekday === null ? 0 : parseInt(p.selectedWeekday, 10),
                 sessionPeriod: p.sessionPeriod,
+                sessDateFrom: p.sessDateFrom,
+                sessDateTo: p.sessDateTo,
+                closeTimeFrom: p.closeTimeFrom || "",
+                closeTimeTo: p.closeTimeTo || "",
             }]);
             if (res && res.user_active !== false) {
                 this.state.analysisData = res;
                 this.state.analysisParams.dayFrom = res.meta.day_from;
                 this.state.analysisParams.dayTo = res.meta.day_to;
+                this.state.analysisParams.dailyDateFrom = res.meta.daily_start;
+                this.state.analysisParams.dailyDateTo = res.meta.daily_end;
+                this.state.analysisParams.monthlyFrom = res.meta.monthly_from;
+                this.state.analysisParams.monthlyTo = res.meta.monthly_to;
+                this.state.analysisParams.wdDateFrom = res.meta.wd_start;
+                this.state.analysisParams.wdDateTo = res.meta.wd_end;
+                this.state.analysisParams.sessDateFrom = res.meta.sess_start;
+                this.state.analysisParams.sessDateTo = res.meta.sess_end;
             }
         } catch (e) {
-            console.error("Analysis load error:", e);
+            const msg = e?.data?.message || e?.message || String(e);
+            console.error("Analysis load error:", msg, e?.data?.debug || e);
+            this.notification.add(msg, { type: "danger" });
         } finally {
             this.state.analysisLoading = false;
             if (this.state.activeTab === "analysis" && this.state.analysisData) {
@@ -1221,17 +1274,39 @@ export class AllInOneDashboard extends Component {
     }
 
     async setAnalysisDailyRange(days) {
+        this.state.analysisParams.dailyMode = "preset";
         this.state.analysisParams.dailyRangeDays = days;
         await this.loadAnalysisData();
     }
 
+    setAnalysisDailyCustom() {
+        this.state.analysisParams.dailyMode = "custom";
+    }
+
+    setAnalysisMonthlyMode(mode) {
+        this.state.analysisParams.monthlyMode = mode;
+        if (mode === "preset") {
+            this.loadAnalysisData();
+        }
+    }
+
     async setAnalysisWeekdayPeriod(period) {
         this.state.analysisParams.weekdayPeriod = period;
-        await this.loadAnalysisData();
+        if (period !== "custom") {
+            await this.loadAnalysisData();
+        }
     }
 
     async setAnalysisSessionPeriod(period) {
         this.state.analysisParams.sessionPeriod = period;
+        if (period !== "custom") {
+            await this.loadAnalysisData();
+        }
+    }
+
+    async setAnalysisCloseTimePreset(from, to) {
+        this.state.analysisParams.closeTimeFrom = from;
+        this.state.analysisParams.closeTimeTo = to;
         await this.loadAnalysisData();
     }
 

@@ -232,9 +232,20 @@
                                     </div>
                                     <div class="d-flex flex-wrap align-items-center gap-2">
                                         <div class="btn-group btn-group-sm">
-                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyRangeDays == 7}" t-on-click="() => this.setAnalysisDailyRange(7)" t-out="this.t('an_last_7d')"/>
-                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyRangeDays == 14}" t-on-click="() => this.setAnalysisDailyRange(14)" t-out="this.t('an_last_14d')"/>
-                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyRangeDays == 30}" t-on-click="() => this.setAnalysisDailyRange(30)" t-out="this.t('an_last_30d')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyMode === 'preset' and this.state.analysisParams.dailyRangeDays == 7}" t-on-click="() => this.setAnalysisDailyRange(7)" t-out="this.t('an_last_7d')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyMode === 'preset' and this.state.analysisParams.dailyRangeDays == 14}" t-on-click="() => this.setAnalysisDailyRange(14)" t-out="this.t('an_last_14d')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyMode === 'preset' and this.state.analysisParams.dailyRangeDays == 30}" t-on-click="() => this.setAnalysisDailyRange(30)" t-out="this.t('an_last_30d')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyMode === 'custom'}" t-on-click="() => this.setAnalysisDailyCustom()" t-out="this.t('an_custom')"/>
+                                        </div>
+                                        <div t-if="this.state.analysisParams.dailyMode === 'custom'" class="d-flex align-items-center gap-1">
+                                            <input type="date" class="form-control form-control-sm"
+                                                   t-att-value="this.state.analysisParams.dailyDateFrom"
+                                                   t-on-change="(ev) => this.updateField(this.state.analysisParams, 'dailyDateFrom', ev)"/>
+                                            <span class="text-muted small">–</span>
+                                            <input type="date" class="form-control form-control-sm"
+                                                   t-att-value="this.state.analysisParams.dailyDateTo"
+                                                   t-on-change="(ev) => this.updateField(this.state.analysisParams, 'dailyDateTo', ev)"/>
+                                            <button type="button" class="btn btn-sm btn-primary" t-on-click="() => this.loadAnalysisData()" t-out="this.t('an_refresh')"/>
                                         </div>
                                         <button type="button" class="btn btn-sm btn-outline-primary" t-on-click="() => this.exportAnalysisCsv('daily')">
                                             <i class="oi me-1" data-icon="download"/><t t-out="this.t('an_export_csv')"/>
@@ -321,13 +332,26 @@
                                                    t-att-value="this.state.analysisParams.dayTo"
                                                    t-on-input="(ev) => this.updateField(this.state.analysisParams, 'dayTo', ev, true)"/>
                                         </div>
-                                        <select class="form-select form-select-sm" style="width: auto;"
+                                        <div class="btn-group btn-group-sm">
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.monthlyMode === 'preset'}" t-on-click="() => this.setAnalysisMonthlyMode('preset')" t-out="this.t('an_months_count')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.monthlyMode === 'custom'}" t-on-click="() => this.setAnalysisMonthlyMode('custom')" t-out="this.t('an_custom')"/>
+                                        </div>
+                                        <select t-if="this.state.analysisParams.monthlyMode === 'preset'" class="form-select form-select-sm" style="width: auto;"
                                                 t-on-change="(ev) => this.updateField(this.state.analysisParams, 'monthsCount', ev, true)">
                                             <option value="3" t-att-selected="this.state.analysisParams.monthsCount == 3" t-out="this.t('an_3_months')"/>
                                             <option value="6" t-att-selected="this.state.analysisParams.monthsCount == 6" t-out="this.t('an_6_months')"/>
                                             <option value="12" t-att-selected="this.state.analysisParams.monthsCount == 12" t-out="this.t('an_12_months')"/>
                                             <option value="24" t-att-selected="this.state.analysisParams.monthsCount == 24" t-out="this.t('an_24_months')"/>
                                         </select>
+                                        <div t-else="" class="d-flex align-items-center gap-1">
+                                            <input type="month" class="form-control form-control-sm"
+                                                   t-att-value="this.state.analysisParams.monthlyFrom"
+                                                   t-on-change="(ev) => this.updateField(this.state.analysisParams, 'monthlyFrom', ev)"/>
+                                            <span class="text-muted small">–</span>
+                                            <input type="month" class="form-control form-control-sm"
+                                                   t-att-value="this.state.analysisParams.monthlyTo"
+                                                   t-on-change="(ev) => this.updateField(this.state.analysisParams, 'monthlyTo', ev)"/>
+                                        </div>
                                         <button type="button" class="btn btn-sm btn-primary" t-on-click="() => this.loadAnalysisData()" t-out="this.t('an_refresh')"/>
                                         <button type="button" class="btn btn-sm btn-outline-primary" t-on-click="() => this.exportAnalysisCsv('monthly')">
                                             <i class="oi me-1" data-icon="download"/><t t-out="this.t('an_export_csv')"/>
@@ -400,11 +424,24 @@
                                             (<t t-out="this.state.analysisData.meta.wd_start"/> → <t t-out="this.state.analysisData.meta.wd_end"/>)
                                         </div>
                                     </div>
-                                    <div class="btn-group btn-group-sm">
-                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_month'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_month')" t-out="this.t('an_wd_last_month')"/>
-                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_3_months'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_3_months')" t-out="this.t('an_wd_last_3m')"/>
-                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_6_months'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_6_months')" t-out="this.t('an_wd_last_6m')"/>
-                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'this_year'}" t-on-click="() => this.setAnalysisWeekdayPeriod('this_year')" t-out="this.t('an_wd_this_year')"/>
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <div class="btn-group btn-group-sm">
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_month'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_month')" t-out="this.t('an_wd_last_month')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_3_months'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_3_months')" t-out="this.t('an_wd_last_3m')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_6_months'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_6_months')" t-out="this.t('an_wd_last_6m')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'this_year'}" t-on-click="() => this.setAnalysisWeekdayPeriod('this_year')" t-out="this.t('an_wd_this_year')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'custom'}" t-on-click="() => this.setAnalysisWeekdayPeriod('custom')" t-out="this.t('an_custom')"/>
+                                        </div>
+                                        <div t-if="this.state.analysisParams.weekdayPeriod === 'custom'" class="d-flex align-items-center gap-1">
+                                            <input type="date" class="form-control form-control-sm"
+                                                   t-att-value="this.state.analysisParams.wdDateFrom"
+                                                   t-on-change="(ev) => this.updateField(this.state.analysisParams, 'wdDateFrom', ev)"/>
+                                            <span class="text-muted small">–</span>
+                                            <input type="date" class="form-control form-control-sm"
+                                                   t-att-value="this.state.analysisParams.wdDateTo"
+                                                   t-on-change="(ev) => this.updateField(this.state.analysisParams, 'wdDateTo', ev)"/>
+                                            <button type="button" class="btn btn-sm btn-primary" t-on-click="() => this.loadAnalysisData()" t-out="this.t('an_refresh')"/>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -482,10 +519,52 @@
                                                     <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.sessionPeriod === 'month'}" t-on-click="() => this.setAnalysisSessionPeriod('month')" t-out="this.t('an_sess_month')"/>
                                                     <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.sessionPeriod === '3_months'}" t-on-click="() => this.setAnalysisSessionPeriod('3_months')" t-out="this.t('an_sess_3m')"/>
                                                     <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.sessionPeriod === 'year'}" t-on-click="() => this.setAnalysisSessionPeriod('year')" t-out="this.t('an_sess_year')"/>
+                                                    <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.sessionPeriod === 'custom'}" t-on-click="() => this.setAnalysisSessionPeriod('custom')" t-out="this.t('an_custom')"/>
                                                 </div>
                                                 <button type="button" class="btn btn-sm btn-outline-primary" t-on-click="() => this.exportAnalysisCsv('sessions')">
                                                     <i class="oi me-1" data-icon="download"/><t t-out="this.t('an_export_csv')"/>
                                                 </button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Custom Date & Closing Time Filter Bar -->
+                                        <div class="aio-inline-form d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                                            <div t-if="this.state.analysisParams.sessionPeriod === 'custom'" class="d-flex align-items-center gap-1">
+                                                <label class="small text-muted fw-semibold mb-0" t-out="this.t('from')"/>
+                                                <input type="date" class="form-control form-control-sm"
+                                                       t-att-value="this.state.analysisParams.sessDateFrom"
+                                                       t-on-change="(ev) => this.updateField(this.state.analysisParams, 'sessDateFrom', ev)"/>
+                                                <span class="text-muted small">–</span>
+                                                <input type="date" class="form-control form-control-sm"
+                                                       t-att-value="this.state.analysisParams.sessDateTo"
+                                                       t-on-change="(ev) => this.updateField(this.state.analysisParams, 'sessDateTo', ev)"/>
+                                            </div>
+
+                                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                                <span class="small text-muted fw-semibold">
+                                                    <i class="oi me-1" data-icon="schedule"/><t t-out="this.t('an_close_time')"/>:
+                                                </span>
+                                                <div class="btn-group btn-group-sm">
+                                                    <button type="button" class="btn btn-outline-secondary"
+                                                            t-att-class="{active: !this.state.analysisParams.closeTimeFrom and !this.state.analysisParams.closeTimeTo}"
+                                                            t-on-click="() => this.setAnalysisCloseTimePreset('', '')" t-out="this.t('an_shift_all')"/>
+                                                    <button type="button" class="btn btn-outline-secondary"
+                                                            t-att-class="{active: this.state.analysisParams.closeTimeFrom === '13:00' and this.state.analysisParams.closeTimeTo === '15:00'}"
+                                                            t-on-click="() => this.setAnalysisCloseTimePreset('13:00', '15:00')" t-out="this.t('an_shift_morning')"/>
+                                                    <button type="button" class="btn btn-outline-secondary"
+                                                            t-att-class="{active: this.state.analysisParams.closeTimeFrom === '20:00' and this.state.analysisParams.closeTimeTo === '23:59'}"
+                                                            t-on-click="() => this.setAnalysisCloseTimePreset('20:00', '23:59')" t-out="this.t('an_shift_evening')"/>
+                                                </div>
+                                                <div class="d-flex align-items-center gap-1">
+                                                    <input type="time" class="form-control form-control-sm" style="width: 112px;"
+                                                           t-att-value="this.state.analysisParams.closeTimeFrom"
+                                                           t-on-change="(ev) => this.updateField(this.state.analysisParams, 'closeTimeFrom', ev)"/>
+                                                    <span class="text-muted small">–</span>
+                                                    <input type="time" class="form-control form-control-sm" style="width: 112px;"
+                                                           t-att-value="this.state.analysisParams.closeTimeTo"
+                                                           t-on-change="(ev) => this.updateField(this.state.analysisParams, 'closeTimeTo', ev)"/>
+                                                    <button type="button" class="btn btn-sm btn-primary" t-on-click="() => this.loadAnalysisData()" t-out="this.t('an_refresh')"/>
+                                                </div>
                                             </div>
                                         </div>
 

@@ -610,7 +610,7 @@ class AllInOneDashboard(models.TransientModel):
         }
 
     # =========================================================================
-    # ADVANCED ANALYSIS TAB RPC (Day Diffs, Monthly Period, Weekdays, Sessions)
+    # ADVANCED ANALYSIS TAB RPC (SQL-Optimized + Custom Date & Closing Time)
     # =========================================================================
     def _shift_months(self, base_date, months_delta):
         month_idx = base_date.month - 1 + months_delta
@@ -625,23 +625,64 @@ class AllInOneDashboard(models.TransientModel):
             user_tz = ZoneInfo(user_tz)
         return user_tz
 
+    def _get_tz_name(self, user_tz):
+        for attr in ('zone', 'key'):
+            val = getattr(user_tz, attr, None)
+            if val and isinstance(val, str):
+                return val
+        user_tz_str = (self.env.user.tz or '').strip()
+        return user_tz_str or 'UTC'
+
     def _utc_to_local_dt(self, dt_naive_utc, user_tz):
         if not dt_naive_utc:
             return None
         return dt_naive_utc.replace(tzinfo=ZoneInfo('UTC')).astimezone(user_tz)
 
-    def _classify_order_line(self, line, ord_cfg_id, pastry_categ_ids, coffee_categ_ids, pastry_pos_ids, coffee_pos_ids, pos_categ_id):
-        product = line.product_id
-        prod_categs = set(product.product_tmpl_id.pos_categ_ids.ids)
-        if pos_categ_id and pos_categ_id not in prod_categs:
+    def _parse_date_safe(self, date_str, fallback):
+        if not date_str:
+            return fallback
+        try:
+            return datetime.strptime(str(date_str).strip(), '%Y-%m-%d').date()
+        except Exception:
+            return fallback
+
+    def _parse_month_safe(self, month_str, fallback_date):
+        if not month_str:
+            return fallback_date.replace(day=1)
+        try:
+            dt = datetime.strptime(str(month_str).strip()[:7], '%Y-%m').date()
+            return dt.replace(day=1)
+        except Exception:
+            return fallback_date.replace(day=1)
+
+    def _parse_time_minutes(self, time_str):
+        """Returns minutes since midnight (0..1439) or None if empty/invalid."""
+        if not time_str:
             return None
-        is_pastry = bool(prod_categs & pastry_categ_ids) or (ord_cfg_id in pastry_pos_ids and not (prod_categs & coffee_categ_ids))
-        is_coffee = bool(prod_categs & coffee_categ_ids) or (ord_cfg_id in coffee_pos_ids and not (prod_categs & pastry_categ_ids))
-        if is_pastry:
-            return 'pastry'
-        if is_coffee:
-            return 'coffee'
-        return 'other'
+        s = str(time_str).strip()
+        if ':' not in s:
+            return None
+        try:
+            parts = s.split(':')
+            h, m = int(parts[0]), int(parts[1])
+            if 0 <= h <= 23 and 0 <= m <= 59:
+                return h * 60 + m
+        except Exception:
+            return None
+        return None
+
+    def _time_in_window(self, dt_local, start_min, end_min):
+        if start_min is None and end_min is None:
+            return True
+        cur_min = dt_local.hour * 60 + dt_local.minute
+        if start_min is not None and end_min is None:
+            return cur_min >= start_min
+        if start_min is None and end_min is not None:
+            return cur_min <= end_min
+        if start_min <= end_min:
+            return start_min <= cur_min <= end_min
+        # Overnight window (e.g., 22:00 -> 02:00)
+        return cur_min >= start_min or cur_min <= end_min
 
     @api.model
     def get_analysis_data(self, params=None):
@@ -652,148 +693,247 @@ class AllInOneDashboard(models.TransientModel):
         settings = self.env['all_in_one.settings'].get_singleton()
         today = fields.Date.context_today(self)
         user_tz = self._get_user_tz()
+        tz_name = self._get_tz_name(user_tz)
+        cr = self.env.cr
 
         pos_config_id = int(params['posConfigId']) if params.get('posConfigId') else False
         pos_categ_id = int(params['posCategId']) if params.get('posCategId') else False
 
+        # --- Section A: Day-over-Day Range (Preset or Custom) ---
+        daily_mode = params.get('dailyMode') or 'preset'
         daily_range_days = max(2, min(90, int(params.get('dailyRangeDays') or 14)))
+        if daily_mode == 'custom':
+            daily_start = self._parse_date_safe(params.get('dailyDateFrom'), today - timedelta(days=daily_range_days - 1))
+            daily_end = self._parse_date_safe(params.get('dailyDateTo'), today)
+            if daily_end < daily_start:
+                daily_start, daily_end = daily_end, daily_start
+            # Cap extreme spans to keep chart readable (max 366 days)
+            if (daily_end - daily_start).days > 365:
+                daily_start = daily_end - timedelta(days=365)
+            daily_range_days = (daily_end - daily_start).days + 1
+        else:
+            daily_start = today - timedelta(days=daily_range_days - 1)
+            daily_end = today
+
+        # --- Section B: Monthly Range (Preset or Custom YYYY-MM) + Same Day Window ---
         day_from = max(1, min(31, int(params.get('dayFrom') or 10)))
         day_to = max(1, min(31, int(params.get('dayTo') or 20)))
         if day_to < day_from:
             day_from, day_to = day_to, day_from
+
+        monthly_mode = params.get('monthlyMode') or 'preset'
         months_count = max(2, min(24, int(params.get('monthsCount') or 12)))
+        if monthly_mode == 'custom':
+            first_month_date = self._parse_month_safe(params.get('monthlyFrom'), self._shift_months(today.replace(day=1), -(months_count - 1)))
+            last_month_date = self._parse_month_safe(params.get('monthlyTo'), today.replace(day=1))
+            if last_month_date < first_month_date:
+                first_month_date, last_month_date = last_month_date, first_month_date
+            months_count = (last_month_date.year - first_month_date.year) * 12 + (last_month_date.month - first_month_date.month) + 1
+            if months_count > 36:
+                first_month_date = self._shift_months(last_month_date, -35)
+                months_count = 36
+            last_day_m = calendar.monthrange(last_month_date.year, last_month_date.month)[1]
+            monthly_end_date = min(today, date(last_month_date.year, last_month_date.month, last_day_m))
+        else:
+            last_month_date = today.replace(day=1)
+            first_month_date = self._shift_months(last_month_date, -(months_count - 1))
+            monthly_end_date = today
 
+        # --- Section C: Weekday Comparison Range (Preset or Custom) ---
         weekday_period = params.get('weekdayPeriod') or 'last_month'
-        selected_weekday = max(0, min(6, int(params.get('selectedWeekday') if params.get('selectedWeekday') not in (None, '') else 0)))
-        session_period = params.get('sessionPeriod') or 'month'
-
-        pastry_categ_ids = set(settings.pastry_categ_ids.ids)
-        coffee_categ_ids = set(settings.coffee_categ_ids.ids)
-        pastry_pos_ids = set(settings.pastry_config_ids.ids)
-        coffee_pos_ids = set(settings.coffee_config_ids.ids)
-
-        # Shared daily fixed/recurring expense rate (used for estimated Net Profit in historical tables)
-        active_expenses = self.env['all_in_one.expense'].sudo().search([('active', '=', True)])
-        daily_expense_rate = sum(active_expenses.mapped('daily_rate'))
-
-        # Determine overall date span we need to query once
-        daily_start = today - timedelta(days=daily_range_days - 1)
-        first_month_date = self._shift_months(today.replace(day=1), -(months_count - 1))
-
-        if weekday_period == 'last_3_months':
-            wd_start = today - timedelta(days=89)
-            wd_end = today
+        if weekday_period == 'custom':
+            wd_start = self._parse_date_safe(params.get('wdDateFrom'), today - timedelta(days=29))
+            wd_end = self._parse_date_safe(params.get('wdDateTo'), today)
+            if wd_end < wd_start:
+                wd_start, wd_end = wd_end, wd_start
+        elif weekday_period == 'last_3_months':
+            wd_start, wd_end = today - timedelta(days=89), today
         elif weekday_period == 'last_6_months':
-            wd_start = today - timedelta(days=179)
-            wd_end = today
+            wd_start, wd_end = today - timedelta(days=179), today
         elif weekday_period == 'this_year':
-            wd_start = date(today.year, 1, 1)
-            wd_end = today
-        else:  # 'last_month' (rolling last 30 days)
-            wd_start = today - timedelta(days=29)
-            wd_end = today
+            wd_start, wd_end = date(today.year, 1, 1), today
+        else:
+            wd_start, wd_end = today - timedelta(days=29), today
 
-        if session_period == 'year':
-            sess_start = today - timedelta(days=364)
+        # --- Section D: Closed POS Sessions Range (Preset or Custom) + Weekday + Closing Time ---
+        raw_wd = params.get('selectedWeekday')
+        if raw_wd in (None, ''):
+            selected_weekday = 0
+        else:
+            selected_weekday = max(-1, min(6, int(raw_wd)))  # -1 = All Days
+
+        session_period = params.get('sessionPeriod') or 'month'
+        if session_period == 'custom':
+            sess_start = self._parse_date_safe(params.get('sessDateFrom'), today - timedelta(days=29))
+            sess_end = self._parse_date_safe(params.get('sessDateTo'), today)
+            if sess_end < sess_start:
+                sess_start, sess_end = sess_end, sess_start
+        elif session_period == 'year':
+            sess_start, sess_end = today - timedelta(days=364), today
         elif session_period == '3_months':
-            sess_start = today - timedelta(days=89)
-        else:  # 'month'
-            sess_start = today - timedelta(days=29)
+            sess_start, sess_end = today - timedelta(days=89), today
+        else:
+            sess_start, sess_end = today - timedelta(days=29), today
+
+        close_time_from = (params.get('closeTimeFrom') or '').strip()
+        close_time_to = (params.get('closeTimeTo') or '').strip()
+        close_start_min = self._parse_time_minutes(close_time_from)
+        close_end_min = self._parse_time_minutes(close_time_to)
+
+        pastry_categ_ids = list(settings.pastry_categ_ids.ids)
+        coffee_categ_ids = list(settings.coffee_categ_ids.ids)
+        pastry_pos_ids = list(settings.pastry_config_ids.ids)
+        coffee_pos_ids = list(settings.coffee_config_ids.ids)
+
+        # Single SQL sum for daily recurring expense rate
+        cr.execute("SELECT COALESCE(SUM(daily_rate), 0) FROM all_in_one_expense WHERE active = TRUE")
+        daily_expense_rate = float(cr.fetchone()[0] or 0.0)
 
         overall_start = min(daily_start, first_month_date, wd_start, sess_start)
-        overall_end = today
-
+        overall_end = max(daily_end, monthly_end_date, wd_end, sess_end)
         dt_start_utc, dt_end_utc = self._get_utc_bounds(overall_start, overall_end)
 
         # ---------------------------------------------------------------------
-        # 1. Load POS Orders once for the full window and bucket by local date
+        # 1. FAST SQL AGGREGATION FOR POS ORDERS (Zero ORM N+1 Overhead)
         # ---------------------------------------------------------------------
-        order_domain = [
-            ('date_order', '>=', dt_start_utc),
-            ('date_order', '<=', dt_end_utc),
-            ('state', 'in', ['paid', 'done', 'invoiced']),
-        ]
-        if pos_config_id:
-            order_domain.append(('config_id', '=', pos_config_id))
+        pos_categ_field = self.env['product.template']._fields.get('pos_categ_ids')
+        has_m2m_categs = bool(
+            pos_categ_field
+            and getattr(pos_categ_field, 'relation', False)
+            and getattr(pos_categ_field, 'column1', False)
+            and getattr(pos_categ_field, 'column2', False)
+        )
 
-        orders = self.env['pos.order'].sudo().search(order_domain)
-
-        # daily_stats[date_obj] = {sales, pastry, coffee, orders}
         daily_stats = {}
-        # session_sales_map[session_id] = {sales, pastry, coffee, orders}
         session_sales_map = {}
-        # hourly_map[hour_0_23] = {sales, orders} (for selected_weekday within sess_start..today)
-        hourly_map = {h: {'hour': h, 'label': f"{h:02d}:00", 'sales': 0.0, 'orders': 0} for h in range(24)}
 
-        for order in orders:
-            local_dt = self._utc_to_local_dt(order.date_order, user_tz)
-            ord_date = local_dt.date()
-            ord_cfg_id = order.config_id.id
-            ord_total = 0.0
-            ord_pastry = 0.0
-            ord_coffee = 0.0
-            matched_any = False
-
-            for line in order.lines:
-                cls = self._classify_order_line(
-                    line, ord_cfg_id, pastry_categ_ids, coffee_categ_ids,
-                    pastry_pos_ids, coffee_pos_ids, pos_categ_id
+        if has_m2m_categs:
+            rel_tbl = pos_categ_field.relation
+            col_tmpl = pos_categ_field.column1
+            col_cat = pos_categ_field.column2
+            categ_cte = f"""
+                WITH tmpl_cats AS (
+                    SELECT {col_tmpl} AS tmpl_id,
+                           ARRAY_AGG({col_cat}) AS cat_ids
+                    FROM {rel_tbl}
+                    GROUP BY {col_tmpl}
                 )
-                if cls is None:
-                    continue
-                matched_any = True
-                amt = line.price_subtotal_incl
-                ord_total += amt
-                if cls == 'pastry':
-                    ord_pastry += amt
-                elif cls == 'coffee':
-                    ord_coffee += amt
+            """
+            cat_join = "LEFT JOIN tmpl_cats tc ON tc.tmpl_id = pp.product_tmpl_id"
+            cat_ids_expr = "COALESCE(tc.cat_ids, ARRAY[]::int[])"
+        else:
+            categ_cte = ""
+            cat_join = ""
+            cat_ids_expr = "ARRAY[]::int[]"
 
-            if not matched_any and pos_categ_id:
-                continue
+        where_parts = [
+            "po.date_order >= %s",
+            "po.date_order <= %s",
+            "po.state IN ('paid', 'done', 'invoiced')",
+        ]
+        sql_params = [dt_start_utc, dt_end_utc]
 
-            ds = daily_stats.setdefault(ord_date, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
-            ds['sales'] += ord_total
-            ds['pastry'] += ord_pastry
-            ds['coffee'] += ord_coffee
-            ds['orders'] += 1
+        if pos_config_id:
+            where_parts.append("ps.config_id = %s")
+            sql_params.append(pos_config_id)
+        if pos_categ_id:
+            where_parts.append(f"%s = ANY({cat_ids_expr})")
+            sql_params.append(pos_categ_id)
 
-            sid = order.session_id.id
-            if sid:
-                sm = session_sales_map.setdefault(sid, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
-                sm['sales'] += ord_total
-                sm['pastry'] += ord_pastry
-                sm['coffee'] += ord_coffee
-                sm['orders'] += 1
+        where_sql = " AND ".join(where_parts)
 
-            if sess_start <= ord_date <= today and ord_date.weekday() == selected_weekday:
-                hr = local_dt.hour
-                hourly_map[hr]['sales'] += ord_total
-                hourly_map[hr]['orders'] += 1
+        # Pastry / Coffee classification SQL expressions
+        if pastry_categ_ids and pastry_pos_ids and coffee_categ_ids:
+            is_pastry_sql = f"(({cat_ids_expr} && %s::int[]) OR (ps.config_id = ANY(%s::int[]) AND NOT ({cat_ids_expr} && %s::int[])))"
+            pastry_params = [pastry_categ_ids, pastry_pos_ids, coffee_categ_ids]
+        elif pastry_categ_ids and pastry_pos_ids:
+            is_pastry_sql = f"(({cat_ids_expr} && %s::int[]) OR (ps.config_id = ANY(%s::int[])))"
+            pastry_params = [pastry_categ_ids, pastry_pos_ids]
+        elif pastry_categ_ids:
+            is_pastry_sql = f"({cat_ids_expr} && %s::int[])"
+            pastry_params = [pastry_categ_ids]
+        elif pastry_pos_ids and coffee_categ_ids:
+            is_pastry_sql = f"(ps.config_id = ANY(%s::int[]) AND NOT ({cat_ids_expr} && %s::int[]))"
+            pastry_params = [pastry_pos_ids, coffee_categ_ids]
+        elif pastry_pos_ids:
+            is_pastry_sql = "(ps.config_id = ANY(%s::int[]))"
+            pastry_params = [pastry_pos_ids]
+        else:
+            is_pastry_sql = "FALSE"
+            pastry_params = []
+
+        if coffee_categ_ids and coffee_pos_ids and pastry_categ_ids:
+            is_coffee_sql = f"(({cat_ids_expr} && %s::int[]) OR (ps.config_id = ANY(%s::int[]) AND NOT ({cat_ids_expr} && %s::int[])))"
+            coffee_params = [coffee_categ_ids, coffee_pos_ids, pastry_categ_ids]
+        elif coffee_categ_ids and coffee_pos_ids:
+            is_coffee_sql = f"(({cat_ids_expr} && %s::int[]) OR (ps.config_id = ANY(%s::int[])))"
+            coffee_params = [coffee_categ_ids, coffee_pos_ids]
+        elif coffee_categ_ids:
+            is_coffee_sql = f"({cat_ids_expr} && %s::int[])"
+            coffee_params = [coffee_categ_ids]
+        elif coffee_pos_ids and pastry_categ_ids:
+            is_coffee_sql = f"(ps.config_id = ANY(%s::int[]) AND NOT ({cat_ids_expr} && %s::int[]))"
+            coffee_params = [coffee_pos_ids, pastry_categ_ids]
+        elif coffee_pos_ids:
+            is_coffee_sql = "(ps.config_id = ANY(%s::int[]))"
+            coffee_params = [coffee_pos_ids]
+        else:
+            is_coffee_sql = "FALSE"
+            coffee_params = []
+
+        # Single aggregated query for daily + session totals
+        orders_sql = f"""
+            {categ_cte}
+            SELECT
+                ((po.date_order AT TIME ZONE 'UTC') AT TIME ZONE %s)::date AS local_date,
+                po.session_id,
+                COUNT(DISTINCT po.id) AS orders_cnt,
+                COALESCE(SUM(pol.price_subtotal_incl), 0) AS total_sales,
+                COALESCE(SUM(CASE WHEN {is_pastry_sql} THEN pol.price_subtotal_incl ELSE 0 END), 0) AS pastry_sales,
+                COALESCE(SUM(CASE WHEN NOT ({is_pastry_sql}) AND {is_coffee_sql} THEN pol.price_subtotal_incl ELSE 0 END), 0) AS coffee_sales
+            FROM pos_order po
+            JOIN pos_order_line pol ON pol.order_id = po.id
+            JOIN product_product pp ON pp.id = pol.product_id
+            LEFT JOIN pos_session ps ON ps.id = po.session_id
+            {cat_join}
+            WHERE {where_sql}
+            GROUP BY local_date, po.session_id
+        """
+        full_params = [tz_name] + pastry_params + pastry_params + coffee_params + sql_params
+        cr.execute(orders_sql, full_params)
+
+        for local_date, session_id, orders_cnt, total_s, pastry_s, coffee_s in cr.fetchall():
+            ds = daily_stats.setdefault(local_date, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
+            ds['sales'] += float(total_s or 0.0)
+            ds['pastry'] += float(pastry_s or 0.0)
+            ds['coffee'] += float(coffee_s or 0.0)
+            ds['orders'] += int(orders_cnt or 0)
+
+            if session_id:
+                sm = session_sales_map.setdefault(session_id, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
+                sm['sales'] += float(total_s or 0.0)
+                sm['pastry'] += float(pastry_s or 0.0)
+                sm['coffee'] += float(coffee_s or 0.0)
+                sm['orders'] += int(orders_cnt or 0)
 
         # ---------------------------------------------------------------------
-        # 2. Load Production, Losses, and Purchases for the full window
+        # 2. FAST SQL GROUP BY FOR PRODUCTION, LOSSES, PURCHASES
         # ---------------------------------------------------------------------
-        daily_prod = {}
-        prod_domain = [('date', '>=', overall_start), ('date', '<=', overall_end)]
-        if pos_categ_id:
-            prod_domain.append(('pos_categ_id', '=', pos_categ_id))
-        for pe in self.env['all_in_one.production.entry'].sudo().search(prod_domain):
-            daily_prod[pe.date] = daily_prod.get(pe.date, 0.0) + pe.total_sale_value
+        def _sum_by_date(table, val_col):
+            w = ["date >= %s", "date <= %s"]
+            p = [overall_start, overall_end]
+            if pos_categ_id:
+                w.append("pos_categ_id = %s")
+                p.append(pos_categ_id)
+            cr.execute(
+                f"SELECT date, COALESCE(SUM({val_col}), 0) FROM {table} WHERE {' AND '.join(w)} GROUP BY date",
+                p,
+            )
+            return {row[0]: float(row[1] or 0.0) for row in cr.fetchall()}
 
-        daily_loss = {}
-        loss_domain = [('date', '>=', overall_start), ('date', '<=', overall_end)]
-        if pos_categ_id:
-            loss_domain.append(('pos_categ_id', '=', pos_categ_id))
-        for l in self.env['all_in_one.loss'].sudo().search(loss_domain):
-            daily_loss[l.date] = daily_loss.get(l.date, 0.0) + l.total_value
-
-        daily_purch = {}
-        purch_domain = [('date', '>=', overall_start), ('date', '<=', overall_end)]
-        if pos_categ_id:
-            purch_domain.append(('pos_categ_id', '=', pos_categ_id))
-        for pu in self.env['all_in_one.purchase.entry'].sudo().search(purch_domain):
-            daily_purch[pu.date] = daily_purch.get(pu.date, 0.0) + pu.total_cost
+        daily_prod = _sum_by_date('all_in_one_production_entry', 'total_sale_value')
+        daily_loss = _sum_by_date('all_in_one_loss', 'total_value')
+        daily_purch = _sum_by_date('all_in_one_purchase_entry', 'total_cost')
 
         # ---------------------------------------------------------------------
         # SECTION A: Day-over-Day Comparison & Differences
@@ -802,7 +942,7 @@ class AllInOneDashboard(models.TransientModel):
         prev_sales = None
         prev_profit = None
         cur = daily_start
-        while cur <= today:
+        while cur <= daily_end:
             ds = daily_stats.get(cur, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
             s_val = round(ds['sales'], 2)
             p_val = round(ds['pastry'], 2)
@@ -847,7 +987,6 @@ class AllInOneDashboard(models.TransientModel):
             prev_profit = net_p
             cur += timedelta(days=1)
 
-        # Best / Lowest day in the daily window (among days with data, or all if empty)
         days_with_sales = [d for d in daily_rows if d['sales'] > 0]
         best_day = max(days_with_sales, key=lambda x: x['sales']) if days_with_sales else None
         worst_day = min(days_with_sales, key=lambda x: x['sales']) if days_with_sales else None
@@ -856,7 +995,7 @@ class AllInOneDashboard(models.TransientModel):
         overall_aov = round(sum(d['sales'] for d in daily_rows) / total_daily_orders, 2) if total_daily_orders else 0.0
 
         # ---------------------------------------------------------------------
-        # SECTION B: Monthly Comparison & Same-Period-Across-Months (dayFrom..dayTo)
+        # SECTION B: Monthly Comparison & Same-Period-Across-Months
         # ---------------------------------------------------------------------
         monthly_rows = []
         prev_full_sales = None
@@ -868,10 +1007,8 @@ class AllInOneDashboard(models.TransientModel):
             m_end = date(m_start.year, m_start.month, last_day_of_month)
             eff_end = min(m_end, today)
 
-            # Full month aggregation
             full_sales = full_pastry = full_coffee = full_prod = full_loss = full_purch = 0.0
             full_orders = 0
-            # Selected day-of-month window aggregation (dayFrom..dayTo, clamped to month length)
             w_start_day = min(day_from, last_day_of_month)
             w_end_day = min(day_to, last_day_of_month)
             win_sales = win_pastry = win_coffee = win_prod = win_loss = win_purch = 0.0
@@ -909,7 +1046,6 @@ class AllInOneDashboard(models.TransientModel):
             full_days_elapsed = max(1, (eff_end - m_start).days + 1)
             full_exp = daily_expense_rate * full_days_elapsed
             full_net = full_sales - full_exp - full_loss - full_purch
-
             win_exp = daily_expense_rate * max(1, win_days_count)
             win_net = win_sales - win_exp - win_loss - win_purch
 
@@ -969,26 +1105,18 @@ class AllInOneDashboard(models.TransientModel):
         latest_mom_pct = monthly_rows[-1]['mom_pct'] if len(monthly_rows) >= 2 else 0.0
 
         # ---------------------------------------------------------------------
-        # SECTION C: Weekday Comparison (Mon=0 .. Sun=6) over `weekday_period`
+        # SECTION C: Weekday Comparison (Mon=0 .. Sun=6)
         # ---------------------------------------------------------------------
         wd_buckets = {
             w: {
-                'weekday': w,
-                'days_count': 0,
-                'total_sales': 0.0,
-                'pastry_sales': 0.0,
-                'coffee_sales': 0.0,
-                'orders': 0,
-                'losses': 0.0,
-                'purchases': 0.0,
-                'production': 0.0,
+                'weekday': w, 'days_count': 0, 'total_sales': 0.0, 'pastry_sales': 0.0,
+                'coffee_sales': 0.0, 'orders': 0, 'losses': 0.0, 'purchases': 0.0, 'production': 0.0,
             }
             for w in range(7)
         }
         d_cur = wd_start
         while d_cur <= wd_end:
-            w = d_cur.weekday()
-            b = wd_buckets[w]
+            b = wd_buckets[d_cur.weekday()]
             b['days_count'] += 1
             ds = daily_stats.get(d_cur)
             if ds:
@@ -1002,8 +1130,7 @@ class AllInOneDashboard(models.TransientModel):
             d_cur += timedelta(days=1)
 
         total_wd_days = max(1, (wd_end - wd_start).days + 1)
-        total_wd_sales = sum(b['total_sales'] for b in wd_buckets.values())
-        overall_wd_avg = total_wd_sales / total_wd_days
+        overall_wd_avg = sum(b['total_sales'] for b in wd_buckets.values()) / total_wd_days
 
         weekday_rows = []
         for w in range(7):
@@ -1012,8 +1139,6 @@ class AllInOneDashboard(models.TransientModel):
             est_exp = daily_expense_rate * b['days_count']
             net_p = b['total_sales'] - est_exp - b['losses'] - b['purchases']
             avg_sales = b['total_sales'] / cnt
-            avg_orders = b['orders'] / cnt
-            aov = (b['total_sales'] / b['orders']) if b['orders'] else 0.0
             idx_vs_avg = ((avg_sales - overall_wd_avg) / overall_wd_avg) * 100.0 if overall_wd_avg > 0 else 0.0
             weekday_rows.append({
                 'weekday': w,
@@ -1025,8 +1150,8 @@ class AllInOneDashboard(models.TransientModel):
                 'pastry_total': round(b['pastry_sales'], 2),
                 'coffee_total': round(b['coffee_sales'], 2),
                 'orders': b['orders'],
-                'avg_orders': round(avg_orders, 1),
-                'aov': round(aov, 2),
+                'avg_orders': round(b['orders'] / cnt, 1),
+                'aov': round((b['total_sales'] / b['orders']) if b['orders'] else 0.0, 2),
                 'production': round(b['production'], 2),
                 'losses': round(b['losses'], 2),
                 'purchases': round(b['purchases'], 2),
@@ -1041,63 +1166,115 @@ class AllInOneDashboard(models.TransientModel):
         worst_weekday = min(wd_with_sales, key=lambda x: x['avg_sales']) if wd_with_sales else None
 
         # ---------------------------------------------------------------------
-        # SECTION D: Closed POS Sessions on Selected Weekday (month / 3m / year)
+        # SECTION D: Closed POS Sessions (SQL + Weekday + Closing Time Filter)
         # ---------------------------------------------------------------------
-        sess_dt_start_utc, sess_dt_end_utc = self._get_utc_bounds(sess_start, today)
+        sess_dt_start_utc, sess_dt_end_utc = self._get_utc_bounds(sess_start, sess_end)
         PosSession = self.env['pos.session'].sudo()
-        sess_domain = [
-            ('state', '=', 'closed'),
-            ('stop_at', '>=', sess_dt_start_utc),
-            ('stop_at', '<=', sess_dt_end_utc),
-        ]
+
+        def _has_stored_col(model, field_name):
+            f = model._fields.get(field_name)
+            return bool(f and getattr(f, 'store', False))
+
+        has_cash_start = _has_stored_col(PosSession, 'cash_register_balance_start')
+        has_cash_end = _has_stored_col(PosSession, 'cash_register_balance_end')
+        has_cash_real = _has_stored_col(PosSession, 'cash_register_balance_end_real')
+        has_cash_diff = _has_stored_col(PosSession, 'cash_register_difference')
+
+        c_start_sql = "COALESCE(ps.cash_register_balance_start, 0)" if has_cash_start else "0"
+        c_end_sql = "COALESCE(ps.cash_register_balance_end, 0)" if has_cash_end else "0"
+        c_real_sql = "COALESCE(ps.cash_register_balance_end_real, 0)" if has_cash_real else "0"
+        c_diff_sql = "COALESCE(ps.cash_register_difference, 0)" if has_cash_diff else "0"
+
+        sess_where = ["ps.state = 'closed'", "ps.stop_at >= %s", "ps.stop_at <= %s"]
+        sess_params = [sess_dt_start_utc, sess_dt_end_utc]
         if pos_config_id:
-            sess_domain.append(('config_id', '=', pos_config_id))
+            sess_where.append("ps.config_id = %s")
+            sess_params.append(pos_config_id)
 
-        closed_sessions = PosSession.search(sess_domain, order='stop_at desc')
+        cr.execute(f"""
+            SELECT
+                ps.id,
+                ps.name,
+                pc.name AS config_name,
+                COALESCE(rp.name, '-') AS user_name,
+                ps.start_at,
+                ps.stop_at,
+                {c_start_sql},
+                {c_end_sql},
+                {c_real_sql},
+                {c_diff_sql}
+            FROM pos_session ps
+            LEFT JOIN pos_config pc ON pc.id = ps.config_id
+            LEFT JOIN res_users ru ON ru.id = ps.user_id
+            LEFT JOIN res_partner rp ON rp.id = ru.partner_id
+            WHERE {' AND '.join(sess_where)}
+            ORDER BY ps.stop_at DESC
+        """, sess_params)
 
-        has_cash_start = 'cash_register_balance_start' in PosSession._fields
-        has_cash_end = 'cash_register_balance_end' in PosSession._fields
-        has_cash_real = 'cash_register_balance_end_real' in PosSession._fields
-        has_cash_diff = 'cash_register_difference' in PosSession._fields
-
+        user_lang = self.env.lang or 'en_US'
         session_rows = []
-        for sess in closed_sessions:
-            stop_local = self._utc_to_local_dt(sess.stop_at, user_tz)
-            if not stop_local or stop_local.weekday() != selected_weekday:
+        matched_session_ids = []
+        for s_id, s_name, cfg_name, usr_name, start_at, stop_at, c_start, c_end, c_real, c_diff in cr.fetchall():
+            if isinstance(cfg_name, dict):
+                cfg_name = cfg_name.get(user_lang) or cfg_name.get('en_US') or next(iter(cfg_name.values()), '-')
+            cfg_name = cfg_name or '-'
+            stop_local = self._utc_to_local_dt(stop_at, user_tz)
+            if not stop_local:
                 continue
-            start_local = self._utc_to_local_dt(sess.start_at, user_tz)
-            duration_min = int((stop_local - start_local).total_seconds() // 60) if (start_local and stop_local and stop_local >= start_local) else 0
+            if selected_weekday >= 0 and stop_local.weekday() != selected_weekday:
+                continue
+            if not self._time_in_window(stop_local, close_start_min, close_end_min):
+                continue
+
+            start_local = self._utc_to_local_dt(start_at, user_tz)
+            duration_min = int((stop_local - start_local).total_seconds() // 60) if (start_local and stop_local >= start_local) else 0
             dur_h, dur_m = divmod(duration_min, 60)
 
-            sm = session_sales_map.get(sess.id, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
+            sm = session_sales_map.get(s_id, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
             s_sales = round(sm['sales'], 2)
             s_orders = sm['orders']
-            s_aov = round(s_sales / s_orders, 2) if s_orders else 0.0
-
-            c_start = round(sess.cash_register_balance_start, 2) if has_cash_start else 0.0
-            c_end = round(sess.cash_register_balance_end, 2) if has_cash_end else 0.0
-            c_real = round(sess.cash_register_balance_end_real, 2) if has_cash_real else 0.0
-            c_diff = round(sess.cash_register_difference, 2) if has_cash_diff else 0.0
+            matched_session_ids.append(s_id)
 
             session_rows.append({
-                'id': sess.id,
-                'name': sess.name,
-                'config_name': sess.config_id.name or '-',
-                'user_name': sess.user_id.name or '-',
+                'id': s_id,
+                'name': s_name,
+                'config_name': cfg_name,
+                'user_name': usr_name,
                 'start_at': start_local.strftime('%Y-%m-%d %H:%M') if start_local else '-',
                 'stop_at': stop_local.strftime('%Y-%m-%d %H:%M'),
+                'close_time': stop_local.strftime('%H:%M'),
                 'date': stop_local.strftime('%Y-%m-%d'),
+                'weekday': stop_local.weekday(),
                 'duration': f"{dur_h}h {dur_m:02d}m",
                 'orders': s_orders,
                 'sales': s_sales,
                 'pastry': round(sm['pastry'], 2),
                 'coffee': round(sm['coffee'], 2),
-                'aov': s_aov,
-                'cash_start': c_start,
-                'cash_expected': c_end,
-                'cash_real': c_real,
-                'cash_diff': c_diff,
+                'aov': round(s_sales / s_orders, 2) if s_orders else 0.0,
+                'cash_start': round(float(c_start or 0.0), 2),
+                'cash_expected': round(float(c_end or 0.0), 2),
+                'cash_real': round(float(c_real or 0.0), 2),
+                'cash_diff': round(float(c_diff or 0.0), 2),
             })
+
+        # Populate non-stored computed cash fields only for matched sessions (fast, small set)
+        if matched_session_ids and (not has_cash_end or not has_cash_diff or not has_cash_start or not has_cash_real):
+            try:
+                sess_by_id = {rec.id: rec for rec in PosSession.browse(matched_session_ids)}
+                for row in session_rows:
+                    rec = sess_by_id.get(row['id'])
+                    if not rec:
+                        continue
+                    if not has_cash_start and 'cash_register_balance_start' in PosSession._fields:
+                        row['cash_start'] = round(float(rec.cash_register_balance_start or 0.0), 2)
+                    if not has_cash_end and 'cash_register_balance_end' in PosSession._fields:
+                        row['cash_expected'] = round(float(rec.cash_register_balance_end or 0.0), 2)
+                    if not has_cash_real and 'cash_register_balance_end_real' in PosSession._fields:
+                        row['cash_real'] = round(float(rec.cash_register_balance_end_real or 0.0), 2)
+                    if not has_cash_diff and 'cash_register_difference' in PosSession._fields:
+                        row['cash_diff'] = round(float(rec.cash_register_difference or 0.0), 2)
+            except Exception as e:
+                _logger.warning("Could not compute optional cash fields for POS sessions: %s", e)
 
         total_sess_sales = round(sum(s['sales'] for s in session_rows), 2)
         total_sess_orders = sum(s['orders'] for s in session_rows)
@@ -1112,7 +1289,35 @@ class AllInOneDashboard(models.TransientModel):
         best_session = max(session_rows, key=lambda x: x['sales']) if session_rows else None
         worst_session = min(session_rows, key=lambda x: x['sales']) if session_rows else None
 
-        # Hourly breakdown (trimmed to hours with activity or 06:00..23:00 for cleaner chart)
+        # ---------------------------------------------------------------------
+        # 3. FAST SQL HOURLY DISTRIBUTION (Matched Closed Sessions only when filtered)
+        # ---------------------------------------------------------------------
+        hourly_map = {h: {'hour': h, 'label': f"{h:02d}:00", 'sales': 0.0, 'orders': 0} for h in range(24)}
+        if matched_session_ids:
+            h_where = ["po.session_id = ANY(%s::int[])", "po.state IN ('paid', 'done', 'invoiced')"]
+            h_params = [tz_name, matched_session_ids]
+            if pos_categ_id and has_m2m_categs:
+                h_where.append(f"%s = ANY({cat_ids_expr})")
+                h_params.append(pos_categ_id)
+
+            cr.execute(f"""
+                {categ_cte}
+                SELECT
+                    EXTRACT(HOUR FROM ((po.date_order AT TIME ZONE 'UTC') AT TIME ZONE %s))::int AS hr,
+                    COUNT(DISTINCT po.id) AS orders_cnt,
+                    COALESCE(SUM(pol.price_subtotal_incl), 0) AS total_sales
+                FROM pos_order po
+                JOIN pos_order_line pol ON pol.order_id = po.id
+                JOIN product_product pp ON pp.id = pol.product_id
+                {cat_join}
+                WHERE {' AND '.join(h_where)}
+                GROUP BY hr
+            """, h_params)
+            for hr, o_cnt, s_amt in cr.fetchall():
+                if hr is not None and 0 <= int(hr) <= 23:
+                    hourly_map[int(hr)]['sales'] = float(s_amt or 0.0)
+                    hourly_map[int(hr)]['orders'] = int(o_cnt or 0)
+
         active_hours = [h for h, v in hourly_map.items() if v['sales'] > 0]
         if active_hours:
             h_min = min(6, min(active_hours))
@@ -1134,7 +1339,13 @@ class AllInOneDashboard(models.TransientModel):
             'meta': {
                 'day_from': day_from,
                 'day_to': day_to,
+                'monthly_mode': monthly_mode,
+                'monthly_from': first_month_date.strftime('%Y-%m'),
+                'monthly_to': last_month_date.strftime('%Y-%m'),
                 'months_count': months_count,
+                'daily_mode': daily_mode,
+                'daily_start': daily_start.strftime('%Y-%m-%d'),
+                'daily_end': daily_end.strftime('%Y-%m-%d'),
                 'daily_range_days': daily_range_days,
                 'weekday_period': weekday_period,
                 'wd_start': wd_start.strftime('%Y-%m-%d'),
@@ -1142,7 +1353,9 @@ class AllInOneDashboard(models.TransientModel):
                 'selected_weekday': selected_weekday,
                 'session_period': session_period,
                 'sess_start': sess_start.strftime('%Y-%m-%d'),
-                'sess_end': today.strftime('%Y-%m-%d'),
+                'sess_end': sess_end.strftime('%Y-%m-%d'),
+                'close_time_from': close_time_from,
+                'close_time_to': close_time_to,
                 'daily_expense_rate': round(daily_expense_rate, 2),
             },
             'insights': {

@@ -18,6 +18,7 @@ const TRANSLATIONS = {
         all_categories: "All Categories",
         // Tabs
         tab_analytics: "Overview",
+        tab_analysis: "Analysis",
         tab_production: "Production",
         tab_expenses: "Expenses",
         tab_losses: "Losses",
@@ -210,6 +211,90 @@ const TRANSLATIONS = {
         load_demo_data: "Load Demo Data",
         loading_demo: "Loading Demo...",
         notif_demo_loaded: "Demo data loaded successfully",
+        // Analysis Tab
+        an_refresh: "Apply",
+        an_export_csv: "Export CSV",
+        an_loading: "Loading analysis...",
+        an_no_data: "No data found for the selected filters.",
+        an_best_day: "Best Day (Recent)",
+        an_worst_day: "Lowest Day (Recent)",
+        an_avg_daily: "Avg Daily Sales",
+        an_aov: "Avg Order Value",
+        an_mom_growth: "Latest MoM Growth",
+        an_best_weekday: "Strongest Weekday",
+        an_best_win_month: "Best Period Month",
+        an_daily_title: "Day-over-Day Comparison & Differences",
+        an_daily_sub: "Compare each day with the previous day (Sales, Net Profit, Orders, AOV, and Variance).",
+        an_last_7d: "Last 7 Days",
+        an_last_14d: "Last 14 Days",
+        an_last_30d: "Last 30 Days",
+        an_prev_diff: "vs Prev Day",
+        an_profit_diff: "Profit Diff",
+        an_orders: "Orders",
+        an_monthly_title: "Monthly & Same-Period Comparison",
+        an_monthly_sub: "Compare full months and the exact same day range across every month (e.g. Days 10 → 20).",
+        an_day_from: "From Day",
+        an_day_to: "To Day",
+        an_months_count: "Months",
+        an_3_months: "3 Months",
+        an_6_months: "6 Months",
+        an_12_months: "12 Months",
+        an_24_months: "24 Months",
+        an_metric_sales: "Sales",
+        an_metric_profit: "Net Profit",
+        an_metric_orders: "Orders",
+        an_metric_split: "Pastry vs Coffee",
+        an_selected_window: "Selected Period",
+        an_full_month: "Full Month",
+        an_period_days_label: "Days",
+        an_share_of_month: "% of Month",
+        an_mom_diff: "MoM Diff",
+        an_win_diff: "Period Diff",
+        an_month_col: "Month",
+        an_avg_day: "Avg / Day",
+        an_weekday_title: "Weekday Comparison (Monday – Sunday)",
+        an_weekday_sub: "Compare average performance by day of the week. Click any row to inspect its closed sessions below.",
+        an_wd_last_month: "Last Month",
+        an_wd_last_3m: "Last 3 Months",
+        an_wd_last_6m: "Last 6 Months",
+        an_wd_this_year: "This Year",
+        an_wd_occurrences: "Days",
+        an_wd_avg_sales: "Avg Sales / Day",
+        an_wd_total_sales: "Total Sales",
+        an_wd_avg_orders: "Avg Orders",
+        an_wd_avg_profit: "Avg Profit / Day",
+        an_wd_vs_avg: "vs Overall Avg",
+        an_best_badge: "Peak",
+        an_low_badge: "Low",
+        an_sessions_title: "Closed POS Sessions by Weekday",
+        an_sessions_sub: "All closed sessions matching the selected weekday (in local timezone).",
+        an_sess_month: "1 Month",
+        an_sess_3m: "3 Months",
+        an_sess_year: "1 Year",
+        an_sess_count: "Closed Sessions",
+        an_sess_total: "Total Sales",
+        an_sess_avg: "Avg Session",
+        an_sess_cash_diff: "Total Cash Diff",
+        an_sess_name: "Session",
+        an_sess_pos: "POS Register",
+        an_sess_cashier: "Cashier",
+        an_sess_opened: "Opened",
+        an_sess_closed: "Closed",
+        an_sess_duration: "Duration",
+        an_sess_cash_exp: "Expected Cash",
+        an_sess_cash_real: "Counted Cash",
+        an_sess_vs_avg: "vs Avg Session",
+        an_no_sessions: "No closed sessions found for this weekday in the selected period.",
+        an_hourly_title: "Hourly Sales Distribution",
+        an_hourly_sub: "Revenue by hour of the day for the selected weekday & session period.",
+        an_click_hint: "Click to view sessions",
+        wd_0: "Monday",
+        wd_1: "Tuesday",
+        wd_2: "Wednesday",
+        wd_3: "Thursday",
+        wd_4: "Friday",
+        wd_5: "Saturday",
+        wd_6: "Sunday",
     },
     ar: {
         app_title: "All In One",
@@ -224,6 +309,7 @@ const TRANSLATIONS = {
         all_categories: "كل التصنيفات",
         // Tabs
         tab_analytics: "التحليلات",
+        tab_analysis: "التحليل المقارن",
         tab_production: "الإنتاج",
         tab_expenses: "المصاريف",
         tab_losses: "الخسائر",
@@ -416,6 +502,90 @@ const TRANSLATIONS = {
         load_demo_data: "تحميل بيانات تجريبية",
         loading_demo: "جاري التحميل...",
         notif_demo_loaded: "تم تحميل البيانات التجريبية بنجاح",
+        // Analysis Tab
+        an_refresh: "تطبيق",
+        an_export_csv: "تصدير CSV",
+        an_loading: "جاري تحميل التحليل...",
+        an_no_data: "لا توجد بيانات للفترة المحددة.",
+        an_best_day: "أفضل يوم (مؤخراً)",
+        an_worst_day: "أقل يوم (مؤخراً)",
+        an_avg_daily: "متوسط المبيعات اليومي",
+        an_aov: "متوسط سلة الشراء",
+        an_mom_growth: "نمو آخر شهر",
+        an_best_weekday: "أقوى يوم في الأسبوع",
+        an_best_win_month: "أفضل شهر في الفترة",
+        an_daily_title: "المقارنة اليومية والفروقات بين الأيام",
+        an_daily_sub: "مقارنة كل يوم باليوم الذي قبله (المبيعات، صافي الربح، الطلبات، متوسط الفاتورة، والفارق).",
+        an_last_7d: "آخر 7 أيام",
+        an_last_14d: "آخر 14 يوماً",
+        an_last_30d: "آخر 30 يوماً",
+        an_prev_diff: "عن اليوم السابق",
+        an_profit_diff: "فارق الربح",
+        an_orders: "الطلبات",
+        an_monthly_title: "مقارنة الشهور ونفس الفترة في كل شهر",
+        an_monthly_sub: "مقارنة الشهور كاملة مع نفس نطاق الأيام في كل الشهور (مثال: من اليوم 10 إلى 20).",
+        an_day_from: "من يوم",
+        an_day_to: "إلى يوم",
+        an_months_count: "عدد الشهور",
+        an_3_months: "3 شهور",
+        an_6_months: "6 شهور",
+        an_12_months: "12 شهراً",
+        an_24_months: "24 شهراً",
+        an_metric_sales: "المبيعات",
+        an_metric_profit: "صافي الربح",
+        an_metric_orders: "الطلبات",
+        an_metric_split: "الباتيسري مقابل القهوة",
+        an_selected_window: "الفترة المحددة",
+        an_full_month: "الشهر كامل",
+        an_period_days_label: "الأيام",
+        an_share_of_month: "نسبة من الشهر",
+        an_mom_diff: "تغير شهري",
+        an_win_diff: "فارق الفترة",
+        an_month_col: "الشهر",
+        an_avg_day: "المتوسط اليومي",
+        an_weekday_title: "مقارنة أيام الأسبوع (الإثنين – الأحد)",
+        an_weekday_sub: "مقارنة متوسط الأداء حسب أيام الأسبوع. اضغط على أي يوم لعرض جلساته المغلقة بالأسفل.",
+        an_wd_last_month: "آخر شهر",
+        an_wd_last_3m: "آخر 3 شهور",
+        an_wd_last_6m: "آخر 6 شهور",
+        an_wd_this_year: "هذه السنة",
+        an_wd_occurrences: "الأيام",
+        an_wd_avg_sales: "متوسط المبيعات",
+        an_wd_total_sales: "إجمالي المبيعات",
+        an_wd_avg_orders: "متوسط الطلبات",
+        an_wd_avg_profit: "متوسط الربح",
+        an_wd_vs_avg: "عن المعدل العام",
+        an_best_badge: "الأعلى",
+        an_low_badge: "الأقل",
+        an_sessions_title: "الجلسات المغلقة حسب يوم الأسبوع",
+        an_sessions_sub: "جميع جلسات الكاشير المغلقة في اليوم المحدد (حسب التوقيت المحلي).",
+        an_sess_month: "شهر واحد",
+        an_sess_3m: "3 شهور",
+        an_sess_year: "سنة كاملة",
+        an_sess_count: "عدد الجلسات",
+        an_sess_total: "إجمالي المبيعات",
+        an_sess_avg: "متوسط الجلسة",
+        an_sess_cash_diff: "مجموع فرق الصندوق",
+        an_sess_name: "الجلسة",
+        an_sess_pos: "نقطة البيع",
+        an_sess_cashier: "الكاشير",
+        an_sess_opened: "الفتح",
+        an_sess_closed: "الإغلاق",
+        an_sess_duration: "المدة",
+        an_sess_cash_exp: "المتوقع بالصندوق",
+        an_sess_cash_real: "المعدود بالصندوق",
+        an_sess_vs_avg: "عن متوسط الجلسة",
+        an_no_sessions: "لا توجد جلسات مغلقة لهذا اليوم في الفترة المحددة.",
+        an_hourly_title: "توزيع المبيعات حسب الساعة",
+        an_hourly_sub: "المبيعات في كل ساعة خلال اليوم الأسبوعي والفترة المختارة.",
+        an_click_hint: "اضغط لعرض الجلسات",
+        wd_0: "الإثنين",
+        wd_1: "الثلاثاء",
+        wd_2: "الأربعاء",
+        wd_3: "الخميس",
+        wd_4: "الجمعة",
+        wd_5: "السبت",
+        wd_6: "الأحد",
     },
 };
 
@@ -505,6 +675,19 @@ export class AllInOneDashboard extends Component {
             editingWorkflow: null,
             runningWorkflow: false,
             lastRunOutput: "",
+            // Analysis Tab State
+            analysisLoading: false,
+            analysisParams: {
+                dailyRangeDays: 14,
+                dayFrom: 10,
+                dayTo: 20,
+                monthsCount: 12,
+                weekdayPeriod: "last_month",
+                selectedWeekday: 0,
+                sessionPeriod: "month",
+                monthlyMetric: "sales",
+            },
+            analysisData: null,
         });
 
         onWillStart(async () => {
@@ -526,6 +709,8 @@ export class AllInOneDashboard extends Component {
         this.state.aiPrompt = this.t("ai_default_prompt");
         if (this.state.activeTab === "analytics") {
             setTimeout(() => this.renderAnalyticsChart(), 60);
+        } else if (this.state.activeTab === "analysis") {
+            setTimeout(() => this.renderAllAnalysisCharts(), 60);
         }
     }
 
@@ -559,6 +744,8 @@ export class AllInOneDashboard extends Component {
 
             if (this.state.activeTab === "analytics") {
                 setTimeout(() => this.renderAnalyticsChart(), 80);
+            } else if (this.state.activeTab === "analysis") {
+                await this.loadAnalysisData();
             }
         } catch (e) {
             console.error("All In One load error:", e);
@@ -582,6 +769,12 @@ export class AllInOneDashboard extends Component {
         this.state.activeTab = tab;
         if (tab === "analytics") {
             setTimeout(() => this.renderAnalyticsChart(), 80);
+        } else if (tab === "analysis") {
+            if (!this.state.analysisData) {
+                this.loadAnalysisData();
+            } else {
+                setTimeout(() => this.renderAllAnalysisCharts(), 80);
+            }
         }
     }
 
@@ -958,6 +1151,364 @@ export class AllInOneDashboard extends Component {
         } finally {
             this.state.aiLoading = false;
         }
+    }
+
+    // =========================================================================
+    // ANALYSIS TAB (Day Diffs, Monthly Period, Weekdays, Closed Sessions)
+    // =========================================================================
+    weekdayName(wd) {
+        return this.t(`wd_${wd}`);
+    }
+
+    weekdayOptions() {
+        return [0, 1, 2, 3, 4, 5, 6].map((i) => ({ id: i, name: this.t(`wd_${i}`) }));
+    }
+
+    monthLabel(monthKey) {
+        if (!monthKey) return "";
+        const [y, m] = monthKey.split("-").map((n) => parseInt(n, 10));
+        const d = new Date(y, m - 1, 1);
+        const locale = this.state.lang === "ar" ? "ar-MA" : "en-US";
+        return d.toLocaleDateString(locale, { month: "short", year: "numeric" });
+    }
+
+    deltaClass(val) {
+        if (val > 0) return "aio-delta-pill pos";
+        if (val < 0) return "aio-delta-pill neg";
+        return "aio-delta-pill flat";
+    }
+
+    formatSignedDH(val) {
+        const num = Number(val || 0);
+        const sign = num > 0 ? "+" : "";
+        return `${sign}${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} DH`;
+    }
+
+    formatSignedPct(val) {
+        const num = Number(val || 0);
+        const sign = num > 0 ? "+" : "";
+        return `${sign}${num.toFixed(1)}%`;
+    }
+
+    async loadAnalysisData() {
+        this.state.analysisLoading = true;
+        try {
+            const p = this.state.analysisParams;
+            const res = await this.orm.call("all_in_one.dashboard", "get_analysis_data", [{
+                posConfigId: this.state.filters.posConfigId,
+                posCategId: this.state.filters.posCategId,
+                dailyRangeDays: parseInt(p.dailyRangeDays, 10) || 14,
+                dayFrom: Math.max(1, Math.min(31, parseInt(p.dayFrom, 10) || 1)),
+                dayTo: Math.max(1, Math.min(31, parseInt(p.dayTo, 10) || 31)),
+                monthsCount: parseInt(p.monthsCount, 10) || 12,
+                weekdayPeriod: p.weekdayPeriod,
+                selectedWeekday: parseInt(p.selectedWeekday, 10) || 0,
+                sessionPeriod: p.sessionPeriod,
+            }]);
+            if (res && res.user_active !== false) {
+                this.state.analysisData = res;
+                this.state.analysisParams.dayFrom = res.meta.day_from;
+                this.state.analysisParams.dayTo = res.meta.day_to;
+            }
+        } catch (e) {
+            console.error("Analysis load error:", e);
+        } finally {
+            this.state.analysisLoading = false;
+            if (this.state.activeTab === "analysis" && this.state.analysisData) {
+                setTimeout(() => this.renderAllAnalysisCharts(), 80);
+            }
+        }
+    }
+
+    async setAnalysisDailyRange(days) {
+        this.state.analysisParams.dailyRangeDays = days;
+        await this.loadAnalysisData();
+    }
+
+    async setAnalysisWeekdayPeriod(period) {
+        this.state.analysisParams.weekdayPeriod = period;
+        await this.loadAnalysisData();
+    }
+
+    async setAnalysisSessionPeriod(period) {
+        this.state.analysisParams.sessionPeriod = period;
+        await this.loadAnalysisData();
+    }
+
+    async selectAnalysisWeekday(wd) {
+        this.state.analysisParams.selectedWeekday = parseInt(wd, 10);
+        await this.loadAnalysisData();
+    }
+
+    setAnalysisMonthlyMetric(metric) {
+        this.state.analysisParams.monthlyMetric = metric;
+        setTimeout(() => this.renderMonthlyPeriodChart(), 30);
+    }
+
+    get dailyRowsDesc() {
+        const rows = this.state.analysisData?.daily_comparison || [];
+        return [...rows].reverse();
+    }
+
+    renderAllAnalysisCharts() {
+        if (!this.state.analysisData || typeof Chart === "undefined") return;
+        this.renderDailyTrendChart();
+        this.renderMonthlyPeriodChart();
+        this.renderWeekdayChart();
+        this.renderHourlyChart();
+    }
+
+    renderDailyTrendChart() {
+        const canvas = document.getElementById("aioDailyTrendChart");
+        if (!canvas || !this.state.analysisData || typeof Chart === "undefined") return;
+        if (this._dailyChart) this._dailyChart.destroy();
+
+        const rows = this.state.analysisData.daily_comparison || [];
+        this._dailyChart = new Chart(canvas.getContext("2d"), {
+            type: "bar",
+            data: {
+                labels: rows.map((r) => `${r.short_date} (${this.weekdayName(r.weekday).slice(0, 3)})`),
+                datasets: [
+                    {
+                        label: `${this.t("kpi_sales")} (DH)`,
+                        data: rows.map((r) => r.sales),
+                        backgroundColor: "rgba(79, 70, 229, 0.78)",
+                        borderRadius: 5,
+                        order: 2,
+                    },
+                    {
+                        type: "line",
+                        label: `${this.t("kpi_net_profit")} (DH)`,
+                        data: rows.map((r) => r.net_profit),
+                        borderColor: "#10b981",
+                        backgroundColor: "rgba(16, 185, 129, 0.15)",
+                        tension: 0.3,
+                        pointRadius: 3,
+                        borderWidth: 2,
+                        order: 1,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                plugins: { legend: { position: "bottom" } },
+                scales: { y: { grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } },
+            },
+        });
+    }
+
+    renderMonthlyPeriodChart() {
+        const canvas = document.getElementById("aioMonthlyPeriodChart");
+        if (!canvas || !this.state.analysisData || typeof Chart === "undefined") return;
+        if (this._monthlyChart) this._monthlyChart.destroy();
+
+        const rows = this.state.analysisData.monthly_comparison || [];
+        const meta = this.state.analysisData.meta;
+        const metric = this.state.analysisParams.monthlyMetric || "sales";
+        const winLabel = `${this.t("an_period_days_label")} ${meta.day_from}–${meta.day_to}`;
+
+        let datasets = [];
+        if (metric === "split") {
+            datasets = [
+                {
+                    label: `${this.t("pastry")} (${winLabel})`,
+                    data: rows.map((r) => r.win_pastry),
+                    backgroundColor: "#4f46e5",
+                    borderRadius: 5,
+                },
+                {
+                    label: `${this.t("coffee")} (${winLabel})`,
+                    data: rows.map((r) => r.win_coffee),
+                    backgroundColor: "#10b981",
+                    borderRadius: 5,
+                },
+            ];
+        } else if (metric === "profit") {
+            datasets = [
+                {
+                    label: `${this.t("kpi_net_profit")} — ${winLabel}`,
+                    data: rows.map((r) => r.win_net_profit),
+                    backgroundColor: "#4f46e5",
+                    borderRadius: 5,
+                },
+                {
+                    label: `${this.t("kpi_net_profit")} — ${this.t("an_full_month")}`,
+                    data: rows.map((r) => r.full_net_profit),
+                    backgroundColor: "rgba(16, 185, 129, 0.55)",
+                    borderRadius: 5,
+                },
+            ];
+        } else if (metric === "orders") {
+            datasets = [
+                {
+                    label: `${this.t("an_orders")} — ${winLabel}`,
+                    data: rows.map((r) => r.win_orders),
+                    backgroundColor: "#f59e0b",
+                    borderRadius: 5,
+                },
+                {
+                    label: `${this.t("an_orders")} — ${this.t("an_full_month")}`,
+                    data: rows.map((r) => r.full_orders),
+                    backgroundColor: "rgba(148, 163, 184, 0.6)",
+                    borderRadius: 5,
+                },
+            ];
+        } else {
+            datasets = [
+                {
+                    label: `${this.t("an_selected_window")} (${winLabel})`,
+                    data: rows.map((r) => r.win_sales),
+                    backgroundColor: "#4f46e5",
+                    borderRadius: 5,
+                    order: 1,
+                },
+                {
+                    type: "line",
+                    label: `${this.t("an_full_month")} (DH)`,
+                    data: rows.map((r) => r.full_sales),
+                    borderColor: "#10b981",
+                    backgroundColor: "rgba(16, 185, 129, 0.12)",
+                    tension: 0.3,
+                    borderWidth: 2,
+                    pointRadius: 3,
+                    order: 0,
+                },
+            ];
+        }
+
+        this._monthlyChart = new Chart(canvas.getContext("2d"), {
+            type: "bar",
+            data: {
+                labels: rows.map((r) => this.monthLabel(r.month_key)),
+                datasets,
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                plugins: { legend: { position: "bottom" } },
+                scales: { y: { grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } },
+            },
+        });
+    }
+
+    renderWeekdayChart() {
+        const canvas = document.getElementById("aioWeekdayChart");
+        if (!canvas || !this.state.analysisData || typeof Chart === "undefined") return;
+        if (this._weekdayChart) this._weekdayChart.destroy();
+
+        const rows = this.state.analysisData.weekday_comparison || [];
+        this._weekdayChart = new Chart(canvas.getContext("2d"), {
+            type: "bar",
+            data: {
+                labels: rows.map((r) => this.weekdayName(r.weekday)),
+                datasets: [
+                    {
+                        label: `${this.t("pastry")} (${this.t("an_avg_day")})`,
+                        data: rows.map((r) => r.pastry_avg),
+                        backgroundColor: "#4f46e5",
+                        borderRadius: 4,
+                        stack: "sales",
+                    },
+                    {
+                        label: `${this.t("coffee")} (${this.t("an_avg_day")})`,
+                        data: rows.map((r) => r.coffee_avg),
+                        backgroundColor: "#10b981",
+                        borderRadius: 4,
+                        stack: "sales",
+                    },
+                    {
+                        type: "line",
+                        label: `${this.t("an_wd_avg_profit")} (DH)`,
+                        data: rows.map((r) => r.avg_net_profit),
+                        borderColor: "#f59e0b",
+                        backgroundColor: "rgba(245, 158, 11, 0.15)",
+                        tension: 0.3,
+                        borderWidth: 2,
+                        pointRadius: 3,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                plugins: { legend: { position: "bottom" } },
+                scales: {
+                    y: { stacked: false, grid: { color: "#f1f5f9" } },
+                    x: { stacked: true, grid: { display: false } },
+                },
+            },
+        });
+    }
+
+    renderHourlyChart() {
+        const canvas = document.getElementById("aioHourlyChart");
+        if (!canvas || !this.state.analysisData || typeof Chart === "undefined") return;
+        if (this._hourlyChart) this._hourlyChart.destroy();
+
+        const rows = this.state.analysisData.hourly_distribution || [];
+        this._hourlyChart = new Chart(canvas.getContext("2d"), {
+            type: "bar",
+            data: {
+                labels: rows.map((r) => r.label),
+                datasets: [
+                    {
+                        label: `${this.t("kpi_sales")} (DH)`,
+                        data: rows.map((r) => r.sales),
+                        backgroundColor: "rgba(16, 185, 129, 0.78)",
+                        borderRadius: 4,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { y: { grid: { color: "#f1f5f9" } }, x: { grid: { display: false } } },
+            },
+        });
+    }
+
+    exportAnalysisCsv(kind) {
+        const d = this.state.analysisData;
+        if (!d) return;
+        let headers = [];
+        let rows = [];
+        let filename = `aio_${kind}.csv`;
+
+        if (kind === "daily") {
+            headers = ["Date", "Weekday", "Sales", "Pastry", "Coffee", "Orders", "AOV", "Diff vs Prev", "Diff %", "Production", "Expenses", "Losses", "Purchases", "Net Profit"];
+            rows = (d.daily_comparison || []).map((r) => [
+                r.date, this.weekdayName(r.weekday), r.sales, r.pastry, r.coffee, r.orders, r.aov, r.diff_sales, r.diff_sales_pct, r.production, r.expenses, r.losses, r.purchases, r.net_profit,
+            ]);
+        } else if (kind === "monthly") {
+            const win = `${d.meta.day_from}-${d.meta.day_to}`;
+            filename = `aio_monthly_days_${win}.csv`;
+            headers = ["Month", `Days ${win} Sales`, `Days ${win} Diff`, `Days ${win} %`, `Days ${win} Orders`, "Share of Month %", "Full Month Sales", "MoM Diff", "MoM %", "Full Month Net Profit"];
+            rows = (d.monthly_comparison || []).map((r) => [
+                r.month_key, r.win_sales, r.win_diff, r.win_pct, r.win_orders, r.win_share_pct, r.full_sales, r.mom_diff, r.mom_pct, r.full_net_profit,
+            ]);
+        } else if (kind === "sessions") {
+            const wd = this.weekdayName(d.meta.selected_weekday);
+            filename = `aio_sessions_${wd}.csv`;
+            headers = ["Session", "POS", "Cashier", "Opened", "Closed", "Duration", "Orders", "Sales", "Pastry", "Coffee", "AOV", "Cash Expected", "Cash Counted", "Cash Diff", "vs Avg Diff"];
+            rows = (d.closed_sessions?.rows || []).map((s) => [
+                s.name, s.config_name, s.user_name, s.start_at, s.stop_at, s.duration, s.orders, s.sales, s.pastry, s.coffee, s.aov, s.cash_expected, s.cash_real, s.cash_diff, s.vs_avg_diff,
+            ]);
+        }
+
+        const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+        const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
     }
 
     formatDH(val) {

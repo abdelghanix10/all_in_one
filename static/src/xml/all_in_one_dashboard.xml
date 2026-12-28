@@ -68,6 +68,9 @@
                 <button type="button" class="aio-tab-btn" t-att-class="{active: this.state.activeTab === 'analytics'}" t-on-click="() => this.setTab('analytics')">
                     <i class="oi" data-icon="bar_chart"/><span t-out="this.t('tab_analytics')"/>
                 </button>
+                <button type="button" class="aio-tab-btn" t-att-class="{active: this.state.activeTab === 'analysis'}" t-on-click="() => this.setTab('analysis')">
+                    <i class="oi" data-icon="insights"/><span t-out="this.t('tab_analysis')"/>
+                </button>
                 <button type="button" class="aio-tab-btn" t-att-class="{active: this.state.activeTab === 'production'}" t-on-click="() => this.setTab('production')">
                     <i class="oi" data-icon="precision_manufacturing"/><span t-out="this.t('tab_production')"/>
                 </button>
@@ -161,6 +164,423 @@
                                 <canvas id="aioOverviewChart"/>
                             </div>
                         </div>
+                    </div>
+
+                    <!-- ================= 1B. ANALYSIS (DEEP COMPARISON) ================= -->
+                    <div t-if="this.state.activeTab === 'analysis'" class="d-flex flex-column gap-3">
+                        <t t-if="this.state.analysisLoading and !this.state.analysisData">
+                            <div class="aio-card p-5 text-center">
+                                <div class="spinner-border text-primary mb-2"/>
+                                <div class="small text-muted" t-out="this.t('an_loading')"/>
+                            </div>
+                        </t>
+                        <t t-elif="this.state.analysisData">
+                            <!-- Executive Insights Strip -->
+                            <div class="row g-2">
+                                <div class="col-6 col-md-4 col-xl-2">
+                                    <div class="aio-insight-card">
+                                        <div class="aio-insight-label" t-out="this.t('an_best_day')"/>
+                                        <div class="aio-insight-value text-success" t-out="this.state.analysisData.insights.best_day ? this.formatDH(this.state.analysisData.insights.best_day.sales) : '-'"/>
+                                        <div class="aio-insight-sub" t-out="this.state.analysisData.insights.best_day ? this.state.analysisData.insights.best_day.date : this.t('an_no_data')"/>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-4 col-xl-2">
+                                    <div class="aio-insight-card">
+                                        <div class="aio-insight-label" t-out="this.t('an_worst_day')"/>
+                                        <div class="aio-insight-value text-danger" t-out="this.state.analysisData.insights.worst_day ? this.formatDH(this.state.analysisData.insights.worst_day.sales) : '-'"/>
+                                        <div class="aio-insight-sub" t-out="this.state.analysisData.insights.worst_day ? this.state.analysisData.insights.worst_day.date : this.t('an_no_data')"/>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-4 col-xl-2">
+                                    <div class="aio-insight-card">
+                                        <div class="aio-insight-label" t-out="this.t('an_avg_daily')"/>
+                                        <div class="aio-insight-value" t-out="this.formatDH(this.state.analysisData.insights.avg_daily_sales)"/>
+                                        <div class="aio-insight-sub"><t t-out="this.t('an_aov')"/>: <t t-out="this.formatDH(this.state.analysisData.insights.overall_aov)"/></div>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-4 col-xl-2">
+                                    <div class="aio-insight-card">
+                                        <div class="aio-insight-label" t-out="this.t('an_mom_growth')"/>
+                                        <div class="aio-insight-value">
+                                            <span t-att-class="this.deltaClass(this.state.analysisData.insights.latest_mom_pct)" t-out="this.formatSignedPct(this.state.analysisData.insights.latest_mom_pct)"/>
+                                        </div>
+                                        <div class="aio-insight-sub" t-out="this.t('an_full_month')"/>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-4 col-xl-2">
+                                    <div class="aio-insight-card">
+                                        <div class="aio-insight-label" t-out="this.t('an_best_win_month')"/>
+                                        <div class="aio-insight-value text-primary" t-out="this.state.analysisData.insights.best_win_month ? this.monthLabel(this.state.analysisData.insights.best_win_month.month_key) : '-'"/>
+                                        <div class="aio-insight-sub" t-out="this.state.analysisData.insights.best_win_month ? this.formatDH(this.state.analysisData.insights.best_win_month.win_sales) : '-'"/>
+                                    </div>
+                                </div>
+                                <div class="col-6 col-md-4 col-xl-2">
+                                    <div class="aio-insight-card">
+                                        <div class="aio-insight-label" t-out="this.t('an_best_weekday')"/>
+                                        <div class="aio-insight-value text-success" t-out="this.state.analysisData.insights.best_weekday ? this.weekdayName(this.state.analysisData.insights.best_weekday.weekday) : '-'"/>
+                                        <div class="aio-insight-sub" t-out="this.state.analysisData.insights.best_weekday ? this.formatDH(this.state.analysisData.insights.best_weekday.avg_sales) : '-'"/>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- SECTION A: Day-over-Day Comparison & Differences -->
+                            <div class="aio-card p-3">
+                                <div class="aio-section-header">
+                                    <div>
+                                        <h6 class="fw-semibold mb-0" t-out="this.t('an_daily_title')"/>
+                                        <div class="small text-muted" t-out="this.t('an_daily_sub')"/>
+                                    </div>
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <div class="btn-group btn-group-sm">
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyRangeDays == 7}" t-on-click="() => this.setAnalysisDailyRange(7)" t-out="this.t('an_last_7d')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyRangeDays == 14}" t-on-click="() => this.setAnalysisDailyRange(14)" t-out="this.t('an_last_14d')"/>
+                                            <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.dailyRangeDays == 30}" t-on-click="() => this.setAnalysisDailyRange(30)" t-out="this.t('an_last_30d')"/>
+                                        </div>
+                                        <button type="button" class="btn btn-sm btn-outline-primary" t-on-click="() => this.exportAnalysisCsv('daily')">
+                                            <i class="oi me-1" data-icon="download"/><t t-out="this.t('an_export_csv')"/>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div style="height: 250px;" class="mb-3">
+                                    <canvas id="aioDailyTrendChart"/>
+                                </div>
+
+                                <div class="border rounded aio-table-scroll">
+                                    <table class="table aio-table">
+                                        <thead>
+                                            <tr>
+                                                <th t-out="this.t('date')"/>
+                                                <th t-out="this.t('weekday')"/>
+                                                <th t-out="this.t('kpi_sales')"/>
+                                                <th t-out="this.t('an_prev_diff')"/>
+                                                <th t-out="this.t('pastry')"/>
+                                                <th t-out="this.t('coffee')"/>
+                                                <th t-out="this.t('an_orders')"/>
+                                                <th t-out="this.t('an_aov')"/>
+                                                <th t-out="this.t('kpi_production')"/>
+                                                <th t-out="this.t('kpi_losses')"/>
+                                                <th t-out="this.t('kpi_purchases')"/>
+                                                <th t-out="this.t('kpi_net_profit')"/>
+                                                <th t-out="this.t('an_profit_diff')"/>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr t-foreach="this.dailyRowsDesc" t-as="row" t-key="row.date">
+                                                <td class="fw-semibold text-nowrap" t-out="row.date"/>
+                                                <td class="text-muted text-nowrap" t-out="this.weekdayName(row.weekday)"/>
+                                                <td class="fw-semibold text-nowrap" t-out="this.formatDH(row.sales)"/>
+                                                <td class="text-nowrap">
+                                                    <t t-if="row.has_prev">
+                                                        <span t-att-class="this.deltaClass(row.diff_sales)">
+                                                            <t t-out="this.formatSignedDH(row.diff_sales)"/> (<t t-out="this.formatSignedPct(row.diff_sales_pct)"/>)
+                                                        </span>
+                                                    </t>
+                                                    <span t-else="" class="text-muted small">—</span>
+                                                </td>
+                                                <td class="text-nowrap" t-out="this.formatDH(row.pastry)"/>
+                                                <td class="text-nowrap" t-out="this.formatDH(row.coffee)"/>
+                                                <td t-out="row.orders"/>
+                                                <td class="text-nowrap" t-out="this.formatDH(row.aov)"/>
+                                                <td class="text-nowrap" t-out="this.formatDH(row.production)"/>
+                                                <td class="text-danger text-nowrap" t-out="this.formatDH(row.losses)"/>
+                                                <td class="text-nowrap" t-out="this.formatDH(row.purchases)"/>
+                                                <td t-att-class="'fw-bold text-nowrap ' + (row.net_profit &lt; 0 ? 'text-danger' : 'text-success')" t-out="this.formatDH(row.net_profit)"/>
+                                                <td class="text-nowrap">
+                                                    <span t-if="row.has_prev" t-att-class="this.deltaClass(row.diff_profit)" t-out="this.formatSignedDH(row.diff_profit)"/>
+                                                    <span t-else="" class="text-muted small">—</span>
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- SECTION B: Monthly Comparison & Same-Period-Across-Months -->
+                            <div class="aio-card p-3">
+                                <div class="aio-section-header">
+                                    <div>
+                                        <h6 class="fw-semibold mb-0">
+                                            <t t-out="this.t('an_monthly_title')"/>
+                                            <span class="badge bg-primary-subtle text-primary border ms-2">
+                                                <t t-out="this.t('an_period_days_label')"/> <t t-out="this.state.analysisData.meta.day_from"/>–<t t-out="this.state.analysisData.meta.day_to"/>
+                                            </span>
+                                        </h6>
+                                        <div class="small text-muted" t-out="this.t('an_monthly_sub')"/>
+                                    </div>
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <div class="d-flex align-items-center gap-1">
+                                            <label class="small text-muted mb-0" t-out="this.t('an_day_from')"/>
+                                            <input type="number" min="1" max="31" class="form-control form-control-sm" style="width: 68px;"
+                                                   t-att-value="this.state.analysisParams.dayFrom"
+                                                   t-on-input="(ev) => this.updateField(this.state.analysisParams, 'dayFrom', ev, true)"/>
+                                        </div>
+                                        <div class="d-flex align-items-center gap-1">
+                                            <label class="small text-muted mb-0" t-out="this.t('an_day_to')"/>
+                                            <input type="number" min="1" max="31" class="form-control form-control-sm" style="width: 68px;"
+                                                   t-att-value="this.state.analysisParams.dayTo"
+                                                   t-on-input="(ev) => this.updateField(this.state.analysisParams, 'dayTo', ev, true)"/>
+                                        </div>
+                                        <select class="form-select form-select-sm" style="width: auto;"
+                                                t-on-change="(ev) => this.updateField(this.state.analysisParams, 'monthsCount', ev, true)">
+                                            <option value="3" t-att-selected="this.state.analysisParams.monthsCount == 3" t-out="this.t('an_3_months')"/>
+                                            <option value="6" t-att-selected="this.state.analysisParams.monthsCount == 6" t-out="this.t('an_6_months')"/>
+                                            <option value="12" t-att-selected="this.state.analysisParams.monthsCount == 12" t-out="this.t('an_12_months')"/>
+                                            <option value="24" t-att-selected="this.state.analysisParams.monthsCount == 24" t-out="this.t('an_24_months')"/>
+                                        </select>
+                                        <button type="button" class="btn btn-sm btn-primary" t-on-click="() => this.loadAnalysisData()" t-out="this.t('an_refresh')"/>
+                                        <button type="button" class="btn btn-sm btn-outline-primary" t-on-click="() => this.exportAnalysisCsv('monthly')">
+                                            <i class="oi me-1" data-icon="download"/><t t-out="this.t('an_export_csv')"/>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="d-flex flex-wrap gap-1 mb-2">
+                                    <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.monthlyMetric === 'sales'}" t-on-click="() => this.setAnalysisMonthlyMetric('sales')" t-out="this.t('an_metric_sales')"/>
+                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.monthlyMetric === 'profit'}" t-on-click="() => this.setAnalysisMonthlyMetric('profit')" t-out="this.t('an_metric_profit')"/>
+                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.monthlyMetric === 'split'}" t-on-click="() => this.setAnalysisMonthlyMetric('split')" t-out="this.t('an_metric_split')"/>
+                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.monthlyMetric === 'orders'}" t-on-click="() => this.setAnalysisMonthlyMetric('orders')" t-out="this.t('an_metric_orders')"/>
+                                    </div>
+                                </div>
+
+                                <div style="height: 290px;" class="mb-3">
+                                    <canvas id="aioMonthlyPeriodChart"/>
+                                </div>
+
+                                <div class="border rounded aio-table-scroll">
+                                    <table class="table aio-table">
+                                        <thead>
+                                            <tr>
+                                                <th t-out="this.t('an_month_col')"/>
+                                                <th><t t-out="this.t('an_period_days_label')"/> <t t-out="this.state.analysisData.meta.day_from"/>–<t t-out="this.state.analysisData.meta.day_to"/></th>
+                                                <th t-out="this.t('an_win_diff')"/>
+                                                <th t-out="this.t('an_orders')"/>
+                                                <th t-out="this.t('an_share_of_month')"/>
+                                                <th t-out="this.t('an_full_month')"/>
+                                                <th t-out="this.t('an_mom_diff')"/>
+                                                <th t-out="this.t('an_avg_day')"/>
+                                                <th t-out="this.t('kpi_net_profit')"/>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr t-foreach="this.state.analysisData.monthly_comparison" t-as="m" t-key="m.month_key">
+                                                <td class="fw-semibold text-nowrap" t-out="this.monthLabel(m.month_key)"/>
+                                                <td class="fw-bold text-primary text-nowrap" t-out="this.formatDH(m.win_sales)"/>
+                                                <td class="text-nowrap">
+                                                    <span t-if="m.has_prev" t-att-class="this.deltaClass(m.win_diff)">
+                                                        <t t-out="this.formatSignedPct(m.win_pct)"/>
+                                                    </span>
+                                                    <span t-else="" class="text-muted small">—</span>
+                                                </td>
+                                                <td t-out="m.win_orders"/>
+                                                <td class="text-muted" t-out="m.win_share_pct + '%'"/>
+                                                <td class="fw-semibold text-nowrap" t-out="this.formatDH(m.full_sales)"/>
+                                                <td class="text-nowrap">
+                                                    <span t-if="m.has_prev" t-att-class="this.deltaClass(m.mom_diff)">
+                                                        <t t-out="this.formatSignedDH(m.mom_diff)"/> (<t t-out="this.formatSignedPct(m.mom_pct)"/>)
+                                                    </span>
+                                                    <span t-else="" class="text-muted small">—</span>
+                                                </td>
+                                                <td class="text-nowrap" t-out="this.formatDH(m.full_avg_day)"/>
+                                                <td t-att-class="'fw-semibold text-nowrap ' + (m.full_net_profit &lt; 0 ? 'text-danger' : 'text-success')" t-out="this.formatDH(m.full_net_profit)"/>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- SECTION C: Weekday Comparison (Monday - Sunday) -->
+                            <div class="aio-card p-3">
+                                <div class="aio-section-header">
+                                    <div>
+                                        <h6 class="fw-semibold mb-0" t-out="this.t('an_weekday_title')"/>
+                                        <div class="small text-muted">
+                                            <t t-out="this.t('an_weekday_sub')"/>
+                                            (<t t-out="this.state.analysisData.meta.wd_start"/> → <t t-out="this.state.analysisData.meta.wd_end"/>)
+                                        </div>
+                                    </div>
+                                    <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_month'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_month')" t-out="this.t('an_wd_last_month')"/>
+                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_3_months'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_3_months')" t-out="this.t('an_wd_last_3m')"/>
+                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'last_6_months'}" t-on-click="() => this.setAnalysisWeekdayPeriod('last_6_months')" t-out="this.t('an_wd_last_6m')"/>
+                                        <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.weekdayPeriod === 'this_year'}" t-on-click="() => this.setAnalysisWeekdayPeriod('this_year')" t-out="this.t('an_wd_this_year')"/>
+                                    </div>
+                                </div>
+
+                                <div class="row g-3 align-items-stretch">
+                                    <div class="col-lg-5">
+                                        <div style="height: 290px;">
+                                            <canvas id="aioWeekdayChart"/>
+                                        </div>
+                                    </div>
+                                    <div class="col-lg-7">
+                                        <div class="border rounded overflow-auto">
+                                            <table class="table aio-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th t-out="this.t('weekday')"/>
+                                                        <th t-out="this.t('an_wd_occurrences')"/>
+                                                        <th t-out="this.t('an_wd_avg_sales')"/>
+                                                        <th t-out="this.t('an_wd_total_sales')"/>
+                                                        <th t-out="this.t('an_wd_avg_orders')"/>
+                                                        <th t-out="this.t('an_wd_avg_profit')"/>
+                                                        <th t-out="this.t('an_wd_vs_avg')"/>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    <tr t-foreach="this.state.analysisData.weekday_comparison" t-as="wd" t-key="wd.weekday"
+                                                        t-att-class="'aio-weekday-row ' + (this.state.analysisParams.selectedWeekday == wd.weekday ? 'selected-weekday' : '')"
+                                                        t-att-title="this.t('an_click_hint')"
+                                                        t-on-click="() => this.selectAnalysisWeekday(wd.weekday)">
+                                                        <td class="text-nowrap">
+                                                            <t t-out="this.weekdayName(wd.weekday)"/>
+                                                            <span t-if="this.state.analysisData.insights.best_weekday and this.state.analysisData.insights.best_weekday.weekday === wd.weekday"
+                                                                  class="badge bg-success-subtle text-success ms-1" t-out="this.t('an_best_badge')"/>
+                                                            <span t-elif="this.state.analysisData.insights.worst_weekday and this.state.analysisData.insights.worst_weekday.weekday === wd.weekday"
+                                                                  class="badge bg-danger-subtle text-danger ms-1" t-out="this.t('an_low_badge')"/>
+                                                        </td>
+                                                        <td t-out="wd.days_count"/>
+                                                        <td class="fw-semibold text-nowrap" t-out="this.formatDH(wd.avg_sales)"/>
+                                                        <td class="text-nowrap" t-out="this.formatDH(wd.total_sales)"/>
+                                                        <td t-out="wd.avg_orders"/>
+                                                        <td t-att-class="'text-nowrap ' + (wd.avg_net_profit &lt; 0 ? 'text-danger' : 'text-success')" t-out="this.formatDH(wd.avg_net_profit)"/>
+                                                        <td class="text-nowrap">
+                                                            <span t-att-class="this.deltaClass(wd.vs_avg_pct)" t-out="this.formatSignedPct(wd.vs_avg_pct)"/>
+                                                        </td>
+                                                    </tr>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- SECTION D: Closed POS Sessions by Weekday + Hourly Distribution -->
+                            <div class="row g-3">
+                                <div class="col-xl-8">
+                                    <div class="aio-card p-3 h-100">
+                                        <div class="aio-section-header">
+                                            <div>
+                                                <h6 class="fw-semibold mb-0">
+                                                    <t t-out="this.t('an_sessions_title')"/>
+                                                    <span class="badge bg-secondary-subtle text-dark border ms-2" t-out="this.weekdayName(this.state.analysisParams.selectedWeekday)"/>
+                                                </h6>
+                                                <div class="small text-muted">
+                                                    <t t-out="this.t('an_sessions_sub')"/>
+                                                    (<t t-out="this.state.analysisData.meta.sess_start"/> → <t t-out="this.state.analysisData.meta.sess_end"/>)
+                                                </div>
+                                            </div>
+                                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                                <select class="form-select form-select-sm" style="width: auto;"
+                                                        t-on-change="(ev) => this.selectAnalysisWeekday(ev.target.value)">
+                                                    <t t-foreach="this.weekdayOptions()" t-as="opt" t-key="opt.id">
+                                                        <option t-att-value="opt.id" t-att-selected="this.state.analysisParams.selectedWeekday == opt.id" t-out="opt.name"/>
+                                                    </t>
+                                                </select>
+                                                <div class="btn-group btn-group-sm">
+                                                    <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.sessionPeriod === 'month'}" t-on-click="() => this.setAnalysisSessionPeriod('month')" t-out="this.t('an_sess_month')"/>
+                                                    <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.sessionPeriod === '3_months'}" t-on-click="() => this.setAnalysisSessionPeriod('3_months')" t-out="this.t('an_sess_3m')"/>
+                                                    <button type="button" class="btn btn-outline-secondary" t-att-class="{active: this.state.analysisParams.sessionPeriod === 'year'}" t-on-click="() => this.setAnalysisSessionPeriod('year')" t-out="this.t('an_sess_year')"/>
+                                                </div>
+                                                <button type="button" class="btn btn-sm btn-outline-primary" t-on-click="() => this.exportAnalysisCsv('sessions')">
+                                                    <i class="oi me-1" data-icon="download"/><t t-out="this.t('an_export_csv')"/>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Session KPI Mini-Strip -->
+                                        <div class="row g-2 mb-3">
+                                            <div class="col-6 col-md-3">
+                                                <div class="border rounded p-2 bg-light">
+                                                    <div class="small text-muted" t-out="this.t('an_sess_count')"/>
+                                                    <div class="fw-bold fs-6" t-out="this.state.analysisData.closed_sessions.count"/>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-3">
+                                                <div class="border rounded p-2 bg-light">
+                                                    <div class="small text-muted" t-out="this.t('an_sess_total')"/>
+                                                    <div class="fw-bold fs-6 text-success" t-out="this.formatDH(this.state.analysisData.closed_sessions.total_sales)"/>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-3">
+                                                <div class="border rounded p-2 bg-light">
+                                                    <div class="small text-muted" t-out="this.t('an_sess_avg')"/>
+                                                    <div class="fw-bold fs-6 text-primary" t-out="this.formatDH(this.state.analysisData.closed_sessions.avg_sales)"/>
+                                                </div>
+                                            </div>
+                                            <div class="col-6 col-md-3">
+                                                <div class="border rounded p-2 bg-light">
+                                                    <div class="small text-muted" t-out="this.t('an_sess_cash_diff')"/>
+                                                    <div t-att-class="'fw-bold fs-6 ' + (this.state.analysisData.closed_sessions.total_cash_diff &lt; 0 ? 'text-danger' : 'text-dark')"
+                                                         t-out="this.formatSignedDH(this.state.analysisData.closed_sessions.total_cash_diff)"/>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <t t-if="this.state.analysisData.closed_sessions.rows.length">
+                                            <div class="border rounded aio-table-scroll">
+                                                <table class="table aio-table">
+                                                    <thead>
+                                                        <tr>
+                                                            <th t-out="this.t('an_sess_name')"/>
+                                                            <th t-out="this.t('an_sess_pos')"/>
+                                                            <th t-out="this.t('an_sess_cashier')"/>
+                                                            <th t-out="this.t('an_sess_closed')"/>
+                                                            <th t-out="this.t('an_sess_duration')"/>
+                                                            <th t-out="this.t('an_orders')"/>
+                                                            <th t-out="this.t('kpi_sales')"/>
+                                                            <th t-out="this.t('an_sess_vs_avg')"/>
+                                                            <th t-out="this.t('an_sess_cash_exp')"/>
+                                                            <th t-out="this.t('an_sess_cash_real')"/>
+                                                            <th t-out="this.t('diff')"/>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        <tr t-foreach="this.state.analysisData.closed_sessions.rows" t-as="s" t-key="s.id">
+                                                            <td class="fw-semibold text-nowrap" t-out="s.name"/>
+                                                            <td class="text-nowrap" t-out="s.config_name"/>
+                                                            <td class="text-muted text-nowrap" t-out="s.user_name"/>
+                                                            <td class="text-nowrap" t-out="s.stop_at"/>
+                                                            <td class="text-muted text-nowrap" t-out="s.duration"/>
+                                                            <td t-out="s.orders"/>
+                                                            <td class="fw-semibold text-nowrap" t-out="this.formatDH(s.sales)"/>
+                                                            <td class="text-nowrap">
+                                                                <span t-att-class="this.deltaClass(s.vs_avg_diff)">
+                                                                    <t t-out="this.formatSignedPct(s.vs_avg_pct)"/>
+                                                                </span>
+                                                            </td>
+                                                            <td class="text-nowrap" t-out="this.formatDH(s.cash_expected)"/>
+                                                            <td class="text-nowrap" t-out="this.formatDH(s.cash_real)"/>
+                                                            <td class="text-nowrap">
+                                                                <span t-att-class="this.deltaClass(s.cash_diff)" t-out="this.formatSignedDH(s.cash_diff)"/>
+                                                            </td>
+                                                        </tr>
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </t>
+                                        <t t-else="">
+                                            <div class="text-center text-muted py-4 border rounded bg-light small" t-out="this.t('an_no_sessions')"/>
+                                        </t>
+                                    </div>
+                                </div>
+
+                                <!-- Hourly Sales Distribution (Bonus Actionable Insight) -->
+                                <div class="col-xl-4">
+                                    <div class="aio-card p-3 h-100 d-flex flex-column">
+                                        <h6 class="fw-semibold mb-1" t-out="this.t('an_hourly_title')"/>
+                                        <div class="small text-muted mb-3">
+                                            <t t-out="this.t('an_hourly_sub')"/>
+                                            <strong class="ms-1" t-out="this.weekdayName(this.state.analysisParams.selectedWeekday)"/>
+                                        </div>
+                                        <div class="flex-grow-1" style="min-height: 260px;">
+                                            <canvas id="aioHourlyChart"/>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </t>
                     </div>
 
                     <!-- ================= 2. PRODUCTION ================= -->

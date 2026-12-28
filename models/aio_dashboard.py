@@ -1,4 +1,5 @@
-from datetime import datetime, time, timedelta
+import calendar
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 import json
 import logging
@@ -606,6 +607,569 @@ class AllInOneDashboard(models.TransientModel):
             'reconciliation_tiers': reconciliation_tiers,
             'automations': automations_list,
             'automation_logs': automation_logs,
+        }
+
+    # =========================================================================
+    # ADVANCED ANALYSIS TAB RPC (Day Diffs, Monthly Period, Weekdays, Sessions)
+    # =========================================================================
+    def _shift_months(self, base_date, months_delta):
+        month_idx = base_date.month - 1 + months_delta
+        year = base_date.year + month_idx // 12
+        month = month_idx % 12 + 1
+        last_day = calendar.monthrange(year, month)[1]
+        return date(year, month, min(base_date.day, last_day))
+
+    def _get_user_tz(self):
+        user_tz = self.env.tz or ZoneInfo(self.env.user.tz or 'UTC')
+        if isinstance(user_tz, str):
+            user_tz = ZoneInfo(user_tz)
+        return user_tz
+
+    def _utc_to_local_dt(self, dt_naive_utc, user_tz):
+        if not dt_naive_utc:
+            return None
+        return dt_naive_utc.replace(tzinfo=ZoneInfo('UTC')).astimezone(user_tz)
+
+    def _classify_order_line(self, line, ord_cfg_id, pastry_categ_ids, coffee_categ_ids, pastry_pos_ids, coffee_pos_ids, pos_categ_id):
+        product = line.product_id
+        prod_categs = set(product.product_tmpl_id.pos_categ_ids.ids)
+        if pos_categ_id and pos_categ_id not in prod_categs:
+            return None
+        is_pastry = bool(prod_categs & pastry_categ_ids) or (ord_cfg_id in pastry_pos_ids and not (prod_categs & coffee_categ_ids))
+        is_coffee = bool(prod_categs & coffee_categ_ids) or (ord_cfg_id in coffee_pos_ids and not (prod_categs & pastry_categ_ids))
+        if is_pastry:
+            return 'pastry'
+        if is_coffee:
+            return 'coffee'
+        return 'other'
+
+    @api.model
+    def get_analysis_data(self, params=None):
+        if not (self.env.su or self.env.user.id == 1 or self.env.user.sudo().aio_active):
+            return {'user_active': False}
+
+        params = params or {}
+        settings = self.env['all_in_one.settings'].get_singleton()
+        today = fields.Date.context_today(self)
+        user_tz = self._get_user_tz()
+
+        pos_config_id = int(params['posConfigId']) if params.get('posConfigId') else False
+        pos_categ_id = int(params['posCategId']) if params.get('posCategId') else False
+
+        daily_range_days = max(2, min(90, int(params.get('dailyRangeDays') or 14)))
+        day_from = max(1, min(31, int(params.get('dayFrom') or 10)))
+        day_to = max(1, min(31, int(params.get('dayTo') or 20)))
+        if day_to < day_from:
+            day_from, day_to = day_to, day_from
+        months_count = max(2, min(24, int(params.get('monthsCount') or 12)))
+
+        weekday_period = params.get('weekdayPeriod') or 'last_month'
+        selected_weekday = max(0, min(6, int(params.get('selectedWeekday') if params.get('selectedWeekday') not in (None, '') else 0)))
+        session_period = params.get('sessionPeriod') or 'month'
+
+        pastry_categ_ids = set(settings.pastry_categ_ids.ids)
+        coffee_categ_ids = set(settings.coffee_categ_ids.ids)
+        pastry_pos_ids = set(settings.pastry_config_ids.ids)
+        coffee_pos_ids = set(settings.coffee_config_ids.ids)
+
+        # Shared daily fixed/recurring expense rate (used for estimated Net Profit in historical tables)
+        active_expenses = self.env['all_in_one.expense'].sudo().search([('active', '=', True)])
+        daily_expense_rate = sum(active_expenses.mapped('daily_rate'))
+
+        # Determine overall date span we need to query once
+        daily_start = today - timedelta(days=daily_range_days - 1)
+        first_month_date = self._shift_months(today.replace(day=1), -(months_count - 1))
+
+        if weekday_period == 'last_3_months':
+            wd_start = today - timedelta(days=89)
+            wd_end = today
+        elif weekday_period == 'last_6_months':
+            wd_start = today - timedelta(days=179)
+            wd_end = today
+        elif weekday_period == 'this_year':
+            wd_start = date(today.year, 1, 1)
+            wd_end = today
+        else:  # 'last_month' (rolling last 30 days)
+            wd_start = today - timedelta(days=29)
+            wd_end = today
+
+        if session_period == 'year':
+            sess_start = today - timedelta(days=364)
+        elif session_period == '3_months':
+            sess_start = today - timedelta(days=89)
+        else:  # 'month'
+            sess_start = today - timedelta(days=29)
+
+        overall_start = min(daily_start, first_month_date, wd_start, sess_start)
+        overall_end = today
+
+        dt_start_utc, dt_end_utc = self._get_utc_bounds(overall_start, overall_end)
+
+        # ---------------------------------------------------------------------
+        # 1. Load POS Orders once for the full window and bucket by local date
+        # ---------------------------------------------------------------------
+        order_domain = [
+            ('date_order', '>=', dt_start_utc),
+            ('date_order', '<=', dt_end_utc),
+            ('state', 'in', ['paid', 'done', 'invoiced']),
+        ]
+        if pos_config_id:
+            order_domain.append(('config_id', '=', pos_config_id))
+
+        orders = self.env['pos.order'].sudo().search(order_domain)
+
+        # daily_stats[date_obj] = {sales, pastry, coffee, orders}
+        daily_stats = {}
+        # session_sales_map[session_id] = {sales, pastry, coffee, orders}
+        session_sales_map = {}
+        # hourly_map[hour_0_23] = {sales, orders} (for selected_weekday within sess_start..today)
+        hourly_map = {h: {'hour': h, 'label': f"{h:02d}:00", 'sales': 0.0, 'orders': 0} for h in range(24)}
+
+        for order in orders:
+            local_dt = self._utc_to_local_dt(order.date_order, user_tz)
+            ord_date = local_dt.date()
+            ord_cfg_id = order.config_id.id
+            ord_total = 0.0
+            ord_pastry = 0.0
+            ord_coffee = 0.0
+            matched_any = False
+
+            for line in order.lines:
+                cls = self._classify_order_line(
+                    line, ord_cfg_id, pastry_categ_ids, coffee_categ_ids,
+                    pastry_pos_ids, coffee_pos_ids, pos_categ_id
+                )
+                if cls is None:
+                    continue
+                matched_any = True
+                amt = line.price_subtotal_incl
+                ord_total += amt
+                if cls == 'pastry':
+                    ord_pastry += amt
+                elif cls == 'coffee':
+                    ord_coffee += amt
+
+            if not matched_any and pos_categ_id:
+                continue
+
+            ds = daily_stats.setdefault(ord_date, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
+            ds['sales'] += ord_total
+            ds['pastry'] += ord_pastry
+            ds['coffee'] += ord_coffee
+            ds['orders'] += 1
+
+            sid = order.session_id.id
+            if sid:
+                sm = session_sales_map.setdefault(sid, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
+                sm['sales'] += ord_total
+                sm['pastry'] += ord_pastry
+                sm['coffee'] += ord_coffee
+                sm['orders'] += 1
+
+            if sess_start <= ord_date <= today and ord_date.weekday() == selected_weekday:
+                hr = local_dt.hour
+                hourly_map[hr]['sales'] += ord_total
+                hourly_map[hr]['orders'] += 1
+
+        # ---------------------------------------------------------------------
+        # 2. Load Production, Losses, and Purchases for the full window
+        # ---------------------------------------------------------------------
+        daily_prod = {}
+        prod_domain = [('date', '>=', overall_start), ('date', '<=', overall_end)]
+        if pos_categ_id:
+            prod_domain.append(('pos_categ_id', '=', pos_categ_id))
+        for pe in self.env['all_in_one.production.entry'].sudo().search(prod_domain):
+            daily_prod[pe.date] = daily_prod.get(pe.date, 0.0) + pe.total_sale_value
+
+        daily_loss = {}
+        loss_domain = [('date', '>=', overall_start), ('date', '<=', overall_end)]
+        if pos_categ_id:
+            loss_domain.append(('pos_categ_id', '=', pos_categ_id))
+        for l in self.env['all_in_one.loss'].sudo().search(loss_domain):
+            daily_loss[l.date] = daily_loss.get(l.date, 0.0) + l.total_value
+
+        daily_purch = {}
+        purch_domain = [('date', '>=', overall_start), ('date', '<=', overall_end)]
+        if pos_categ_id:
+            purch_domain.append(('pos_categ_id', '=', pos_categ_id))
+        for pu in self.env['all_in_one.purchase.entry'].sudo().search(purch_domain):
+            daily_purch[pu.date] = daily_purch.get(pu.date, 0.0) + pu.total_cost
+
+        # ---------------------------------------------------------------------
+        # SECTION A: Day-over-Day Comparison & Differences
+        # ---------------------------------------------------------------------
+        daily_rows = []
+        prev_sales = None
+        prev_profit = None
+        cur = daily_start
+        while cur <= today:
+            ds = daily_stats.get(cur, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
+            s_val = round(ds['sales'], 2)
+            p_val = round(ds['pastry'], 2)
+            c_val = round(ds['coffee'], 2)
+            o_cnt = ds['orders']
+            aov = round(s_val / o_cnt, 2) if o_cnt else 0.0
+            prod_v = round(daily_prod.get(cur, 0.0), 2)
+            loss_v = round(daily_loss.get(cur, 0.0), 2)
+            purch_v = round(daily_purch.get(cur, 0.0), 2)
+            exp_v = round(daily_expense_rate, 2)
+            net_p = round(s_val - exp_v - loss_v - purch_v, 2)
+
+            if prev_sales is None:
+                diff_sales = 0.0
+                diff_sales_pct = 0.0
+                diff_profit = 0.0
+            else:
+                diff_sales = round(s_val - prev_sales, 2)
+                diff_sales_pct = round((diff_sales / prev_sales) * 100.0, 1) if prev_sales > 0 else (100.0 if s_val > 0 else 0.0)
+                diff_profit = round(net_p - prev_profit, 2)
+
+            daily_rows.append({
+                'date': cur.strftime('%Y-%m-%d'),
+                'short_date': cur.strftime('%m-%d'),
+                'weekday': cur.weekday(),
+                'sales': s_val,
+                'pastry': p_val,
+                'coffee': c_val,
+                'orders': o_cnt,
+                'aov': aov,
+                'production': prod_v,
+                'expenses': exp_v,
+                'losses': loss_v,
+                'purchases': purch_v,
+                'net_profit': net_p,
+                'diff_sales': diff_sales,
+                'diff_sales_pct': diff_sales_pct,
+                'diff_profit': diff_profit,
+                'has_prev': prev_sales is not None,
+            })
+            prev_sales = s_val
+            prev_profit = net_p
+            cur += timedelta(days=1)
+
+        # Best / Lowest day in the daily window (among days with data, or all if empty)
+        days_with_sales = [d for d in daily_rows if d['sales'] > 0]
+        best_day = max(days_with_sales, key=lambda x: x['sales']) if days_with_sales else None
+        worst_day = min(days_with_sales, key=lambda x: x['sales']) if days_with_sales else None
+        avg_daily_sales = round(sum(d['sales'] for d in daily_rows) / len(daily_rows), 2) if daily_rows else 0.0
+        total_daily_orders = sum(d['orders'] for d in daily_rows)
+        overall_aov = round(sum(d['sales'] for d in daily_rows) / total_daily_orders, 2) if total_daily_orders else 0.0
+
+        # ---------------------------------------------------------------------
+        # SECTION B: Monthly Comparison & Same-Period-Across-Months (dayFrom..dayTo)
+        # ---------------------------------------------------------------------
+        monthly_rows = []
+        prev_full_sales = None
+        prev_win_sales = None
+
+        for idx in range(months_count):
+            m_start = self._shift_months(first_month_date, idx)
+            last_day_of_month = calendar.monthrange(m_start.year, m_start.month)[1]
+            m_end = date(m_start.year, m_start.month, last_day_of_month)
+            eff_end = min(m_end, today)
+
+            # Full month aggregation
+            full_sales = full_pastry = full_coffee = full_prod = full_loss = full_purch = 0.0
+            full_orders = 0
+            # Selected day-of-month window aggregation (dayFrom..dayTo, clamped to month length)
+            w_start_day = min(day_from, last_day_of_month)
+            w_end_day = min(day_to, last_day_of_month)
+            win_sales = win_pastry = win_coffee = win_prod = win_loss = win_purch = 0.0
+            win_orders = 0
+            win_days_count = 0
+
+            d_cur = m_start
+            while d_cur <= eff_end:
+                ds = daily_stats.get(d_cur)
+                if ds:
+                    full_sales += ds['sales']
+                    full_pastry += ds['pastry']
+                    full_coffee += ds['coffee']
+                    full_orders += ds['orders']
+                pv = daily_prod.get(d_cur, 0.0)
+                lv = daily_loss.get(d_cur, 0.0)
+                uv = daily_purch.get(d_cur, 0.0)
+                full_prod += pv
+                full_loss += lv
+                full_purch += uv
+
+                if w_start_day <= d_cur.day <= w_end_day:
+                    win_days_count += 1
+                    if ds:
+                        win_sales += ds['sales']
+                        win_pastry += ds['pastry']
+                        win_coffee += ds['coffee']
+                        win_orders += ds['orders']
+                    win_prod += pv
+                    win_loss += lv
+                    win_purch += uv
+
+                d_cur += timedelta(days=1)
+
+            full_days_elapsed = max(1, (eff_end - m_start).days + 1)
+            full_exp = daily_expense_rate * full_days_elapsed
+            full_net = full_sales - full_exp - full_loss - full_purch
+
+            win_exp = daily_expense_rate * max(1, win_days_count)
+            win_net = win_sales - win_exp - win_loss - win_purch
+
+            full_sales = round(full_sales, 2)
+            win_sales = round(win_sales, 2)
+
+            mom_diff = round(full_sales - prev_full_sales, 2) if prev_full_sales is not None else 0.0
+            mom_pct = (
+                round((mom_diff / prev_full_sales) * 100.0, 1)
+                if (prev_full_sales is not None and prev_full_sales > 0)
+                else (100.0 if (prev_full_sales is not None and full_sales > 0) else 0.0)
+            )
+
+            win_diff = round(win_sales - prev_win_sales, 2) if prev_win_sales is not None else 0.0
+            win_pct = (
+                round((win_diff / prev_win_sales) * 100.0, 1)
+                if (prev_win_sales is not None and prev_win_sales > 0)
+                else (100.0 if (prev_win_sales is not None and win_sales > 0) else 0.0)
+            )
+
+            share_pct = round((win_sales / full_sales) * 100.0, 1) if full_sales > 0 else 0.0
+
+            monthly_rows.append({
+                'month_key': m_start.strftime('%Y-%m'),
+                'year': m_start.year,
+                'month': m_start.month,
+                'full_sales': full_sales,
+                'full_pastry': round(full_pastry, 2),
+                'full_coffee': round(full_coffee, 2),
+                'full_orders': full_orders,
+                'full_avg_day': round(full_sales / full_days_elapsed, 2),
+                'full_production': round(full_prod, 2),
+                'full_expenses': round(full_exp, 2),
+                'full_losses': round(full_loss, 2),
+                'full_purchases': round(full_purch, 2),
+                'full_net_profit': round(full_net, 2),
+                'mom_diff': mom_diff,
+                'mom_pct': mom_pct,
+                'win_sales': win_sales,
+                'win_pastry': round(win_pastry, 2),
+                'win_coffee': round(win_coffee, 2),
+                'win_orders': win_orders,
+                'win_days': win_days_count,
+                'win_avg_day': round(win_sales / max(1, win_days_count), 2) if win_days_count else 0.0,
+                'win_net_profit': round(win_net, 2),
+                'win_diff': win_diff,
+                'win_pct': win_pct,
+                'win_share_pct': share_pct,
+                'has_prev': prev_full_sales is not None,
+            })
+            prev_full_sales = full_sales
+            prev_win_sales = win_sales
+
+        months_with_win = [m for m in monthly_rows if m['win_sales'] > 0]
+        best_win_month = max(months_with_win, key=lambda x: x['win_sales']) if months_with_win else None
+        worst_win_month = min(months_with_win, key=lambda x: x['win_sales']) if months_with_win else None
+        latest_mom_pct = monthly_rows[-1]['mom_pct'] if len(monthly_rows) >= 2 else 0.0
+
+        # ---------------------------------------------------------------------
+        # SECTION C: Weekday Comparison (Mon=0 .. Sun=6) over `weekday_period`
+        # ---------------------------------------------------------------------
+        wd_buckets = {
+            w: {
+                'weekday': w,
+                'days_count': 0,
+                'total_sales': 0.0,
+                'pastry_sales': 0.0,
+                'coffee_sales': 0.0,
+                'orders': 0,
+                'losses': 0.0,
+                'purchases': 0.0,
+                'production': 0.0,
+            }
+            for w in range(7)
+        }
+        d_cur = wd_start
+        while d_cur <= wd_end:
+            w = d_cur.weekday()
+            b = wd_buckets[w]
+            b['days_count'] += 1
+            ds = daily_stats.get(d_cur)
+            if ds:
+                b['total_sales'] += ds['sales']
+                b['pastry_sales'] += ds['pastry']
+                b['coffee_sales'] += ds['coffee']
+                b['orders'] += ds['orders']
+            b['losses'] += daily_loss.get(d_cur, 0.0)
+            b['purchases'] += daily_purch.get(d_cur, 0.0)
+            b['production'] += daily_prod.get(d_cur, 0.0)
+            d_cur += timedelta(days=1)
+
+        total_wd_days = max(1, (wd_end - wd_start).days + 1)
+        total_wd_sales = sum(b['total_sales'] for b in wd_buckets.values())
+        overall_wd_avg = total_wd_sales / total_wd_days
+
+        weekday_rows = []
+        for w in range(7):
+            b = wd_buckets[w]
+            cnt = max(1, b['days_count'])
+            est_exp = daily_expense_rate * b['days_count']
+            net_p = b['total_sales'] - est_exp - b['losses'] - b['purchases']
+            avg_sales = b['total_sales'] / cnt
+            avg_orders = b['orders'] / cnt
+            aov = (b['total_sales'] / b['orders']) if b['orders'] else 0.0
+            idx_vs_avg = ((avg_sales - overall_wd_avg) / overall_wd_avg) * 100.0 if overall_wd_avg > 0 else 0.0
+            weekday_rows.append({
+                'weekday': w,
+                'days_count': b['days_count'],
+                'total_sales': round(b['total_sales'], 2),
+                'avg_sales': round(avg_sales, 2),
+                'pastry_avg': round(b['pastry_sales'] / cnt, 2),
+                'coffee_avg': round(b['coffee_sales'] / cnt, 2),
+                'pastry_total': round(b['pastry_sales'], 2),
+                'coffee_total': round(b['coffee_sales'], 2),
+                'orders': b['orders'],
+                'avg_orders': round(avg_orders, 1),
+                'aov': round(aov, 2),
+                'production': round(b['production'], 2),
+                'losses': round(b['losses'], 2),
+                'purchases': round(b['purchases'], 2),
+                'expenses': round(est_exp, 2),
+                'net_profit': round(net_p, 2),
+                'avg_net_profit': round(net_p / cnt, 2),
+                'vs_avg_pct': round(idx_vs_avg, 1),
+            })
+
+        wd_with_sales = [r for r in weekday_rows if r['avg_sales'] > 0]
+        best_weekday = max(wd_with_sales, key=lambda x: x['avg_sales']) if wd_with_sales else None
+        worst_weekday = min(wd_with_sales, key=lambda x: x['avg_sales']) if wd_with_sales else None
+
+        # ---------------------------------------------------------------------
+        # SECTION D: Closed POS Sessions on Selected Weekday (month / 3m / year)
+        # ---------------------------------------------------------------------
+        sess_dt_start_utc, sess_dt_end_utc = self._get_utc_bounds(sess_start, today)
+        PosSession = self.env['pos.session'].sudo()
+        sess_domain = [
+            ('state', '=', 'closed'),
+            ('stop_at', '>=', sess_dt_start_utc),
+            ('stop_at', '<=', sess_dt_end_utc),
+        ]
+        if pos_config_id:
+            sess_domain.append(('config_id', '=', pos_config_id))
+
+        closed_sessions = PosSession.search(sess_domain, order='stop_at desc')
+
+        has_cash_start = 'cash_register_balance_start' in PosSession._fields
+        has_cash_end = 'cash_register_balance_end' in PosSession._fields
+        has_cash_real = 'cash_register_balance_end_real' in PosSession._fields
+        has_cash_diff = 'cash_register_difference' in PosSession._fields
+
+        session_rows = []
+        for sess in closed_sessions:
+            stop_local = self._utc_to_local_dt(sess.stop_at, user_tz)
+            if not stop_local or stop_local.weekday() != selected_weekday:
+                continue
+            start_local = self._utc_to_local_dt(sess.start_at, user_tz)
+            duration_min = int((stop_local - start_local).total_seconds() // 60) if (start_local and stop_local and stop_local >= start_local) else 0
+            dur_h, dur_m = divmod(duration_min, 60)
+
+            sm = session_sales_map.get(sess.id, {'sales': 0.0, 'pastry': 0.0, 'coffee': 0.0, 'orders': 0})
+            s_sales = round(sm['sales'], 2)
+            s_orders = sm['orders']
+            s_aov = round(s_sales / s_orders, 2) if s_orders else 0.0
+
+            c_start = round(sess.cash_register_balance_start, 2) if has_cash_start else 0.0
+            c_end = round(sess.cash_register_balance_end, 2) if has_cash_end else 0.0
+            c_real = round(sess.cash_register_balance_end_real, 2) if has_cash_real else 0.0
+            c_diff = round(sess.cash_register_difference, 2) if has_cash_diff else 0.0
+
+            session_rows.append({
+                'id': sess.id,
+                'name': sess.name,
+                'config_name': sess.config_id.name or '-',
+                'user_name': sess.user_id.name or '-',
+                'start_at': start_local.strftime('%Y-%m-%d %H:%M') if start_local else '-',
+                'stop_at': stop_local.strftime('%Y-%m-%d %H:%M'),
+                'date': stop_local.strftime('%Y-%m-%d'),
+                'duration': f"{dur_h}h {dur_m:02d}m",
+                'orders': s_orders,
+                'sales': s_sales,
+                'pastry': round(sm['pastry'], 2),
+                'coffee': round(sm['coffee'], 2),
+                'aov': s_aov,
+                'cash_start': c_start,
+                'cash_expected': c_end,
+                'cash_real': c_real,
+                'cash_diff': c_diff,
+            })
+
+        total_sess_sales = round(sum(s['sales'] for s in session_rows), 2)
+        total_sess_orders = sum(s['orders'] for s in session_rows)
+        total_cash_diff = round(sum(s['cash_diff'] for s in session_rows), 2)
+        avg_sess_sales = round(total_sess_sales / len(session_rows), 2) if session_rows else 0.0
+
+        for s in session_rows:
+            diff_vs_avg = round(s['sales'] - avg_sess_sales, 2)
+            s['vs_avg_diff'] = diff_vs_avg
+            s['vs_avg_pct'] = round((diff_vs_avg / avg_sess_sales) * 100.0, 1) if avg_sess_sales > 0 else 0.0
+
+        best_session = max(session_rows, key=lambda x: x['sales']) if session_rows else None
+        worst_session = min(session_rows, key=lambda x: x['sales']) if session_rows else None
+
+        # Hourly breakdown (trimmed to hours with activity or 06:00..23:00 for cleaner chart)
+        active_hours = [h for h, v in hourly_map.items() if v['sales'] > 0]
+        if active_hours:
+            h_min = min(6, min(active_hours))
+            h_max = max(22, max(active_hours))
+        else:
+            h_min, h_max = 6, 22
+        hourly_rows = [
+            {
+                'hour': h,
+                'label': hourly_map[h]['label'],
+                'sales': round(hourly_map[h]['sales'], 2),
+                'orders': hourly_map[h]['orders'],
+            }
+            for h in range(h_min, h_max + 1)
+        ]
+
+        return {
+            'user_active': True,
+            'meta': {
+                'day_from': day_from,
+                'day_to': day_to,
+                'months_count': months_count,
+                'daily_range_days': daily_range_days,
+                'weekday_period': weekday_period,
+                'wd_start': wd_start.strftime('%Y-%m-%d'),
+                'wd_end': wd_end.strftime('%Y-%m-%d'),
+                'selected_weekday': selected_weekday,
+                'session_period': session_period,
+                'sess_start': sess_start.strftime('%Y-%m-%d'),
+                'sess_end': today.strftime('%Y-%m-%d'),
+                'daily_expense_rate': round(daily_expense_rate, 2),
+            },
+            'insights': {
+                'best_day': best_day,
+                'worst_day': worst_day,
+                'avg_daily_sales': avg_daily_sales,
+                'overall_aov': overall_aov,
+                'latest_mom_pct': latest_mom_pct,
+                'best_win_month': best_win_month,
+                'worst_win_month': worst_win_month,
+                'best_weekday': best_weekday,
+                'worst_weekday': worst_weekday,
+            },
+            'daily_comparison': daily_rows,
+            'monthly_comparison': monthly_rows,
+            'weekday_comparison': weekday_rows,
+            'closed_sessions': {
+                'rows': session_rows,
+                'count': len(session_rows),
+                'total_sales': total_sess_sales,
+                'total_orders': total_sess_orders,
+                'avg_sales': avg_sess_sales,
+                'total_cash_diff': total_cash_diff,
+                'best': best_session,
+                'worst': worst_session,
+            },
+            'hourly_distribution': hourly_rows,
         }
 
     # =========================================================================
